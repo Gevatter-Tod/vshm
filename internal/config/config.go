@@ -64,7 +64,7 @@ type CheckConfig struct {
 	Depth int `toml:"depth,omitempty"`
 	// Plural target lists: alternatives to the singular keys (url/host/target),
 	// mutually exclusive with them. Load expands each entry into its own check
-	// with a derived check_id "<check_id>[<index>]".
+	// with a derived check_id "<check_id>-<target hash>" (see derivedCheckID).
 	URLs    []string `toml:"urls,omitempty"`
 	Hosts   []string `toml:"hosts,omitempty"`
 	Targets []string `toml:"targets,omitempty"`
@@ -135,10 +135,11 @@ func Load(path string) (*Config, error) {
 
 // expandCheckTargets expands the plural target lists of [[checks]] entries
 // (urls for http/webdav, hosts for ping/mysql, targets for systemd) into one
-// check per list entry with a derived check id "<check_id>[<index>]". The
-// singular keys keep working unchanged; singular and plural keys are mutually
-// exclusive, and a plural key is only valid for the check types that use that
-// target kind.
+// check per list entry. The singular keys keep working unchanged; singular and
+// plural keys are mutually exclusive, and a plural key is only valid for the
+// check types that use that target kind. Each expanded check gets a derived id
+// from derivedCheckID, which depends only on the target value, so reordering or
+// removing other list entries never changes the id of the remaining targets.
 func expandCheckTargets(cfg *Config) error {
 	expanded := make([]CheckConfig, 0, len(cfg.Checks))
 	for i, check := range cfg.Checks {
@@ -163,28 +164,57 @@ func expandCheckTargets(cfg *Config) error {
 		if check.Socket != "" && len(check.Hosts) > 0 {
 			return fmt.Errorf("checks[%d]: hosts must not be set when socket is used", i)
 		}
+		if check.URLs != nil && len(check.URLs) == 0 {
+			return fmt.Errorf("checks[%d]: urls must not be empty", i)
+		}
+		if check.Hosts != nil && len(check.Hosts) == 0 {
+			return fmt.Errorf("checks[%d]: hosts must not be empty", i)
+		}
+		if check.Targets != nil && len(check.Targets) == 0 {
+			return fmt.Errorf("checks[%d]: targets must not be empty", i)
+		}
+		if len(check.URLs)+len(check.Hosts)+len(check.Targets) > 0 &&
+			len(check.CheckID)+1+derivedIDSuffixLen > maxCheckIDLen {
+			return fmt.Errorf("checks[%d]: check_id %q is too long for plural target lists (max %d characters)",
+				i, check.CheckID, maxCheckIDLen-1-derivedIDSuffixLen)
+		}
 
 		switch {
 		case len(check.URLs) > 0:
-			for j, u := range check.URLs {
+			seen := make(map[string]bool, len(check.URLs))
+			for _, u := range check.URLs {
+				if seen[u] {
+					return fmt.Errorf("checks[%d]: duplicate entry %q in urls", i, u)
+				}
+				seen[u] = true
 				c := check
-				c.CheckID = fmt.Sprintf("%s[%d]", check.CheckID, j)
+				c.CheckID = derivedCheckID(check.CheckID, u)
 				c.URL = u
 				c.URLs = nil
 				expanded = append(expanded, c)
 			}
 		case len(check.Hosts) > 0:
-			for j, h := range check.Hosts {
+			seen := make(map[string]bool, len(check.Hosts))
+			for _, h := range check.Hosts {
+				if seen[h] {
+					return fmt.Errorf("checks[%d]: duplicate entry %q in hosts", i, h)
+				}
+				seen[h] = true
 				c := check
-				c.CheckID = fmt.Sprintf("%s[%d]", check.CheckID, j)
+				c.CheckID = derivedCheckID(check.CheckID, h)
 				c.Host = h
 				c.Hosts = nil
 				expanded = append(expanded, c)
 			}
 		case len(check.Targets) > 0:
-			for j, target := range check.Targets {
+			seen := make(map[string]bool, len(check.Targets))
+			for _, target := range check.Targets {
+				if seen[target] {
+					return fmt.Errorf("checks[%d]: duplicate entry %q in targets", i, target)
+				}
+				seen[target] = true
 				c := check
-				c.CheckID = fmt.Sprintf("%s[%d]", check.CheckID, j)
+				c.CheckID = derivedCheckID(check.CheckID, target)
 				c.Target = target
 				c.Targets = nil
 				expanded = append(expanded, c)
@@ -195,6 +225,23 @@ func expandCheckTargets(cfg *Config) error {
 	}
 	cfg.Checks = expanded
 	return nil
+}
+
+// derivedIDSuffixLen is the length of the hex hash suffix that derivedCheckID
+// appends to the check_id of an expanded plural-list target.
+const derivedIDSuffixLen = 8
+
+// maxCheckIDLen is the maximum length of a check_id, including a derived hash
+// suffix (the historical format limit [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}).
+const maxCheckIDLen = 64
+
+// derivedCheckID derives the stable check id for one target of a plural
+// (urls/hosts/targets) list entry: "<check_id>-<first 8 hex chars of the
+// SHA-256 of the target>". The id depends only on the target itself, not on
+// its position in the list, and stays within the plain check-id character set.
+func derivedCheckID(checkID, target string) string {
+	sum := sha256.Sum256([]byte(target))
+	return fmt.Sprintf("%s-%s", checkID, hex.EncodeToString(sum[:])[:derivedIDSuffixLen])
 }
 
 // Validate validates the configuration according to wp01-config.md requirements.
@@ -319,7 +366,7 @@ func validateChecks(checks []CheckConfig) error {
 
 		// Type is required
 		if check.Type == "" {
-			errs = append(errs, fmt.Errorf("checks[%d]: type is required", i))
+			errs = append(errs, fmt.Errorf("checks[%d] %q: type is required", i, check.CheckID))
 			continue
 		}
 
@@ -338,7 +385,7 @@ func validateChecks(checks []CheckConfig) error {
 
 		// Validate type
 		if !isValidCheckType(check.Type) {
-			errs = append(errs, fmt.Errorf("checks[%d]: invalid type '%s'", i, check.Type))
+			errs = append(errs, fmt.Errorf("checks[%d] %q: invalid type '%s'", i, check.CheckID, check.Type))
 			continue
 		}
 
@@ -346,11 +393,11 @@ func validateChecks(checks []CheckConfig) error {
 		if check.Interval != "" {
 			interval, err := time.ParseDuration(check.Interval)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("checks[%d]: invalid interval '%s': %w", i, check.Interval, err))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: invalid interval '%s': %w", i, check.CheckID, check.Interval, err))
 				continue
 			}
 			if interval < time.Minute || interval > 7*24*time.Hour {
-				errs = append(errs, fmt.Errorf("checks[%d]: interval must be between 1m and 7d", i))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: interval must be between 1m and 7d", i, check.CheckID))
 				continue
 			}
 		}
@@ -359,11 +406,11 @@ func validateChecks(checks []CheckConfig) error {
 		if check.Timeout != "" {
 			timeout, err := time.ParseDuration(check.Timeout)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("checks[%d]: invalid timeout '%s': %w", i, check.Timeout, err))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: invalid timeout '%s': %w", i, check.CheckID, check.Timeout, err))
 				continue
 			}
 			if timeout < time.Second || timeout > 300*time.Second {
-				errs = append(errs, fmt.Errorf("checks[%d]: timeout must be between 1s and 300s", i))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: timeout must be between 1s and 300s", i, check.CheckID))
 				continue
 			}
 		}
@@ -371,49 +418,49 @@ func validateChecks(checks []CheckConfig) error {
 		// Validate secret file if specified
 		if check.SecretFile != "" {
 			if err := validateSecretFile(check.SecretFile); err != nil {
-				errs = append(errs, fmt.Errorf("checks[%d]: %w", i, err))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: %w", i, check.CheckID, err))
 			}
 		}
 
 		// Validate HTTP-specific fields
 		if check.Type == "http" {
 			if check.URL == "" {
-				errs = append(errs, fmt.Errorf("checks[%d]: url is required for http checks", i))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: url is required for http checks", i, check.CheckID))
 			}
 			if check.ExpectedStatus > 0 && (check.ExpectedStatus < 100 || check.ExpectedStatus > 599) {
-				errs = append(errs, fmt.Errorf("checks[%d]: expected_status must be between 100 and 599", i))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: expected_status must be between 100 and 599", i, check.CheckID))
 			}
 			if check.CredentialFile != "" {
 				if err := validateSecretFile(check.CredentialFile); err != nil {
-					errs = append(errs, fmt.Errorf("checks[%d]: %w", i, err))
+					errs = append(errs, fmt.Errorf("checks[%d] %q: %w", i, check.CheckID, err))
 				}
 			}
 		}
 
 		if check.Type == "ping" {
 			if check.Host == "" {
-				errs = append(errs, fmt.Errorf("checks[%d]: host is required for ping checks", i))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: host is required for ping checks", i, check.CheckID))
 			}
 		}
 
 		// Validate systemd-specific fields
 		if check.Type == "systemd" {
 			if check.Target == "" {
-				errs = append(errs, fmt.Errorf("checks[%d]: target is required for systemd checks", i))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: target is required for systemd checks", i, check.CheckID))
 			}
 		}
 
 		// Validate MySQL-specific fields
 		if check.Type == "mysql" {
 			if err := validateMySQLCheck(check); err != nil {
-				errs = append(errs, fmt.Errorf("checks[%d]: %w", i, err))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: %w", i, check.CheckID, err))
 			}
 		}
 
 		// Validate WebDAV-specific fields
 		if check.Type == "webdav" {
 			if err := validateWebDAVCheck(check); err != nil {
-				errs = append(errs, fmt.Errorf("checks[%d]: %w", i, err))
+				errs = append(errs, fmt.Errorf("checks[%d] %q: %w", i, check.CheckID, err))
 			}
 		}
 	}
@@ -517,17 +564,13 @@ func validateWebDAVCheck(check CheckConfig) error {
 	return nil
 }
 
-// isValidCheckID validates check ID format. Besides the plain
-// [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63} form, a trailing "[<index>]" suffix is
-// accepted: it is the derived id of one target of a plural (urls/hosts/targets)
-// check entry.
+// isValidCheckID validates check ID format.
 func isValidCheckID(id string) bool {
 	if id == "" {
 		return false
 	}
-	// Must start with alphanumeric, followed by 0-63 alphanumeric/underscore/dot/hyphen
-	// characters, optionally with a derived "[<index>]" suffix from plural target lists
-	matched, _ := regexp.MatchString(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}(\[\d+\])?$`, id)
+	// Must start with alphanumeric, followed by 0-63 alphanumeric/underscore/dot/hyphen characters
+	matched, _ := regexp.MatchString(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`, id)
 	return matched
 }
 

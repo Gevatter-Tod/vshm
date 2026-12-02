@@ -77,7 +77,12 @@
 # Multiple targets in one entry: the plural keys urls/hosts/targets are
 # alternatives to the singular keys url/host/target (mutually exclusive).
 # Each list entry is expanded into its own check with a derived check_id
-# "<check_id>[<index>]", e.g. "http-sites[0]", "http-sites[1]".
+# "<check_id>-<hash>", where <hash> is the first 8 hex chars of the SHA-256
+# of the target (e.g. "http-sites-3f2a9c1b"). The id depends only on the
+# target itself, so reordering or removing other entries keeps ids stable.
+# A plural list must not be empty and must not contain duplicate entries;
+# check_id may then be at most 55 chars so the derived id stays within the
+# 64-char id limit.
 [[checks]]
   check_id = "http-sites"
   type = "http"
