@@ -182,16 +182,16 @@ func TestRunCheck(t *testing.T) {
 	cfgPath := writeConfig(t, dir, srv.URL+"/ok", srv.URL+"/fail")
 	ctx := context.Background()
 
-	if err := cli.RunCheck(ctx, "ok-http", cfgPath); err != nil {
+	if err := cli.RunCheck(ctx, "ok-http", cfgPath, "", false); err != nil {
 		t.Fatalf("RunCheck ok-http: %v", err)
 	}
-	if err := cli.RunCheck(ctx, "fail-http", cfgPath); err == nil {
+	if err := cli.RunCheck(ctx, "fail-http", cfgPath, "", false); err == nil {
 		t.Fatal("RunCheck fail-http: want nonzero error for failed check")
 	}
-	if err := cli.RunCheck(ctx, "", cfgPath); err == nil {
+	if err := cli.RunCheck(ctx, "", cfgPath, "", false); err == nil {
 		t.Fatal("RunCheck all: want nonzero error because fail-http fails")
 	}
-	if err := cli.RunCheck(ctx, "no-such-check", cfgPath); err == nil {
+	if err := cli.RunCheck(ctx, "no-such-check", cfgPath, "", false); err == nil {
 		t.Fatal("RunCheck unknown ID: want error")
 	}
 	// No state must have been created: check never opens the store.

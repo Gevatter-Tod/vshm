@@ -61,7 +61,11 @@
   # http-specific: URL to check
   url = "https://example.com/health"
   
-  # http-specific: expected HTTP status code (default: 200)
+  # http-specific: expected HTTP status code (optional). An explicit value
+  # always takes precedence. When omitted, the status code returned on the
+  # first successful response is learned and persisted as the baseline in the
+  # state database (/var/lib/vshm), and later runs compare against it.
+  # Re-learn/reset with: vshm check http-check --relearn
   expected_status = 200
   
   # http-specific: optional body substring to check

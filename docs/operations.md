@@ -11,9 +11,9 @@ v1 scope: Linux amd64 with systemd only. The agent is a single C-free binary at
 |---|---|---|
 | `vshm validate-config [config]` | schema/values/duplicate-ID/range/path/secret-permission validation; no network, no send | 0 ok / 1 invalid |
 | `vshm validate-matrix [cli] [config] [room]` | non-sending Matrix compatibility check | 0 compatible / 1 blocked |
-| `vshm check [ID] [config]` | run the named check, or all checks when ID is omitted, once with the configured timeout; **no incident state change, no send**, nothing persisted | 0 all passed / 1 any failed or unknown ID |
+| `vshm check [ID] [config] [--relearn] [stateDir]` | run the named check, or all checks when ID is omitted, once with the configured timeout; **no incident state change, no send**, nothing persisted — except with `--relearn`, which opens the store in stateDir, deletes the learned expected-status baseline of the selected checks and re-learns it from the first successful response | 0 all passed / 1 any failed or unknown ID |
 | `vshm once [config] [stateDir]` | single full monitoring pass: every check exactly once on the worker pool, observations recorded through the incident/outbox pipeline (persisted), one sanitized line per check plus a summary; when the pass is done, pending events are delivered immediately (fail-closed if Matrix not validated) | 0 run / 1 infrastructure error |
-| `vshm status [stateDir]` | last observations/ages, incidents, pending/delivery/discard counts and reasons, storage fault, DB health | 0 / 1 |
+| `vshm status [stateDir]` | last observations/ages, incidents, pending/delivery/discard counts and reasons, learned HTTP expected-status baselines, storage fault, DB health | 0 / 1 |
 | `vshm test-matrix [cli] [room] [message]` | the **only** command that sends an explicit test message | 0 sent / 1 failed |
 | `vshm run [config] [stateDir]` | the agent in foreground (what systemd runs): all checks run promptly at startup; failure/recovery messages are sent as soon as they are recorded; the current-date report is sent via Matrix right after the startup pass (date key prevents duplicates); afterwards checks/reports follow the configured schedule | 0 on clean shutdown / nonzero on error or cleanup failure |
 
@@ -123,6 +123,7 @@ journalctl -u vshm -f                 # logs (sole destination, bounded/sanitize
 /usr/bin/vshm status                  # observations, incidents, outbox counts, storage fault
 /usr/bin/vshm check http-check        # ad-hoc single check, no side effects
 /usr/bin/vshm check                   # all checks, no side effects
+/usr/bin/vshm check http-check --relearn  # reset + re-learn the expected status baseline
 /usr/bin/vshm once                    # one full monitoring pass (records state)
 /usr/bin/vshm validate-config
 /usr/bin/vshm validate-matrix         # non-sending compatibility check
