@@ -40,14 +40,36 @@ type Config struct {
 	CredentialFile   string        `toml:"credential_file,omitempty"`
 }
 
-// HTTPCheck is the HTTP check adapter.
-type Check struct {
-	logger *logging.Logger
+// BaselineStore is the persistence seam for learned expected-status baselines.
+// *storage.SQLiteStore satisfies it. When nil, the check falls back to the
+// default expected status of 200 and never learns.
+type BaselineStore interface {
+	GetCheckBaseline(ctx context.Context, checkID string) (status int, found bool, err error)
+	SetCheckBaseline(ctx context.Context, checkID string, status int) error
 }
 
-// New creates a new HTTP check.
-func New(logger *logging.Logger) *Check {
-	return &Check{logger: logger}
+// HTTPCheck is the HTTP check adapter.
+type Check struct {
+	logger    *logging.Logger
+	baselines BaselineStore
+}
+
+// New creates a new HTTP check. An optional BaselineStore enables autodiscovery
+// of the expected status code on the first run (learned baselines); without one
+// the check always compares against the default expected status of 200.
+func New(logger *logging.Logger, baselines ...BaselineStore) *Check {
+	c := &Check{logger: logger}
+	if len(baselines) > 0 {
+		c.baselines = baselines[0]
+	}
+	return c
+}
+
+// logf logs only when a logger is configured.
+func (c *Check) logf(format string, args ...any) {
+	if c.logger != nil {
+		c.logger.Printf(format, args...)
+	}
 }
 
 // Type returns the check type.
@@ -185,10 +207,32 @@ func (c *Check) execute(ctx context.Context, cfg Config) (model.CheckResult, err
 	}
 	defer resp.Body.Close()
 
-	// Check status code
+	// Resolve the expected status code. An explicit expected_status in the
+	// config always wins. Otherwise a previously learned baseline applies.
+	// On the first run (no baseline yet) the actually returned status code of
+	// this response is adopted as the expected one. A connection error or
+	// timeout returns before this point, so no bogus baseline is ever stored.
+	// Redirects are rejected above, so resp is the final response received.
 	expectedStatus := cfg.ExpectedStatus
+	learn := false
 	if expectedStatus == 0 {
-		expectedStatus = defaultExpectedStatus
+		switch {
+		case c.baselines == nil:
+			expectedStatus = defaultExpectedStatus
+		default:
+			baseline, found, err := c.baselines.GetCheckBaseline(ctx, cfg.CheckID)
+			switch {
+			case err != nil:
+				c.logf("http check %s: reading learned baseline failed, learning from this response: %v", cfg.CheckID, sanitizeReason(err.Error()))
+				learn = true
+				expectedStatus = resp.StatusCode
+			case found:
+				expectedStatus = baseline
+			default:
+				learn = true
+				expectedStatus = resp.StatusCode
+			}
+		}
 	}
 	if resp.StatusCode != expectedStatus {
 		return model.CheckResult{}, fmt.Errorf("unexpected status code: expected %d, got %d", expectedStatus, resp.StatusCode)
@@ -210,6 +254,17 @@ func (c *Check) execute(ctx context.Context, cfg Config) (model.CheckResult, err
 		return model.CheckResult{}, fmt.Errorf("body does not contain expected substring '%s'", cfg.BodyContains)
 	}
 
+	// Persist the learned baseline only after the whole check succeeded, so a
+	// failing body assertion on the first run does not store a baseline.
+	reason := fmt.Sprintf("HTTP %d OK", resp.StatusCode)
+	if learn {
+		if err := c.baselines.SetCheckBaseline(ctx, cfg.CheckID, resp.StatusCode); err != nil {
+			c.logf("http check %s: storing learned baseline %d failed: %v", cfg.CheckID, resp.StatusCode, sanitizeReason(err.Error()))
+		} else {
+			reason = fmt.Sprintf("HTTP %d OK (learned baseline)", resp.StatusCode)
+		}
+	}
+
 	return model.CheckResult{
 		CheckID:     cfg.CheckID,
 		CheckType:   "http",
@@ -218,7 +273,7 @@ func (c *Check) execute(ctx context.Context, cfg Config) (model.CheckResult, err
 		CompletedAt: time.Now().UTC(),
 		Duration:    0,
 		ReasonCode:  "success",
-		Reason:      fmt.Sprintf("HTTP %d OK", resp.StatusCode),
+		Reason:      reason,
 	}, nil
 }
 

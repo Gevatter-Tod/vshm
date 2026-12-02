@@ -188,6 +188,16 @@ type PruneResult struct {
 	OutboxRows   int64
 }
 
+// CheckBaseline is the expected HTTP status code learned on the first
+// successful response of a check that has no explicit expected_status in the
+// config. It is persisted in the state database keyed by check_id.
+type CheckBaseline struct {
+	CheckID        string
+	ExpectedStatus int
+	LearnedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 // StoreStatus describes storage health.
 type StoreStatus struct {
 	Healthy       bool
