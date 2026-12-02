@@ -242,3 +242,64 @@ timeout = "5s"
 		t.Fatalf("want the prompt startup observation recorded, got %d", st.RecordsCount)
 	}
 }
+
+// TestRunCheckRelearn verifies `vshm check <id> --relearn` (issue #5): a plain
+// ad-hoc run keeps the old store-free behavior (default expected 200, no
+// database created), while the relearn run opens the store, resets the learned
+// baseline and persists the newly learned status code (204) in one pass.
+func TestRunCheckRelearn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "vshm.toml")
+	cfg := fmt.Sprintf(`
+[agent]
+host_name = "cli-relearn"
+interval = "1m"
+timeout = "5s"
+
+[[checks]]
+check_id = "learn-http"
+type = "http"
+url = %q
+interval = "1m"
+timeout = "5s"
+`, srv.URL)
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Join(dir, "state")
+	ctx := context.Background()
+
+	// Plain run: no baseline store, 204 != default 200, fails, no DB created.
+	if err := RunCheck(ctx, "learn-http", cfgPath, stateDir, false); err == nil {
+		t.Fatal("plain RunCheck on 204 endpoint without expected_status: want error (default 200)")
+	}
+	if _, err := os.Stat(filepath.Join(stateDir, DBFileName)); !os.IsNotExist(err) {
+		t.Fatalf("plain RunCheck must not create a database, stat err = %v", err)
+	}
+
+	// Relearn run: learns 204 and persists it in the state store.
+	if err := RunCheck(ctx, "learn-http", cfgPath, stateDir, true); err != nil {
+		t.Fatalf("RunCheck --relearn: %v", err)
+	}
+	store, err := storage.Open(ctx, filepath.Join(stateDir, DBFileName), storage.RealClock{}, storage.Options{})
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	st, found, err := store.GetCheckBaseline(ctx, "learn-http")
+	if err != nil || !found || st != http.StatusNoContent {
+		t.Fatalf("GetCheckBaseline = %d, %v, %v; want 204, true, nil", st, found, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	// A second relearn run resets and re-learns without error.
+	if err := RunCheck(ctx, "learn-http", cfgPath, stateDir, true); err != nil {
+		t.Fatalf("second RunCheck --relearn: %v", err)
+	}
+}
