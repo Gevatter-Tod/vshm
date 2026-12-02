@@ -43,6 +43,7 @@
   type = "systemd"
   
   # systemd-specific: target unit to monitor
+  # (alternative: targets = ["unit-a.service", "unit-b.service"] for several units)
   target = "multi-user.target"
   
   # interval: override global interval (optional, range: 1m-7d)
@@ -73,6 +74,18 @@
   interval = "1m"
   timeout = "10s"
 
+# Multiple targets in one entry: the plural keys urls/hosts/targets are
+# alternatives to the singular keys url/host/target (mutually exclusive).
+# Each list entry is expanded into its own check with a derived check_id
+# "<check_id>[<index>]", e.g. "http-sites[0]", "http-sites[1]".
+[[checks]]
+  check_id = "http-sites"
+  type = "http"
+  urls = ["https://example.com/health", "https://example.org/health"]
+  expected_status = 200
+  interval = "1m"
+  timeout = "10s"
+
 [[checks]]
   # check_id: unique identifier
   check_id = "ping-check"
@@ -81,8 +94,16 @@
   type = "ping"
   
   # ping-specific: host to ping
+  # (alternative: hosts = ["192.168.1.1", "192.168.1.2", "example.com"])
   host = "192.168.1.1"
   
+  interval = "5m"
+  timeout = "10s"
+
+[[checks]]
+  check_id = "ping-gateways"
+  type = "ping"
+  hosts = ["192.168.1.1", "192.168.1.2", "example.com"]
   interval = "5m"
   timeout = "10s"
 

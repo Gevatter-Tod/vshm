@@ -271,3 +271,168 @@ func TestLoadAcceptsExampleConfig(t *testing.T) {
 		t.Fatalf("example.toml must validate: %v", err)
 	}
 }
+
+func TestLoadExpandsPluralTargets(t *testing.T) {
+	cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "http-multi"
+type = "http"
+urls = ["https://example.com/health", "https://example.org/health"]
+expected_status = 200
+
+[[checks]]
+check_id = "ping-multi"
+type = "ping"
+hosts = ["192.0.2.1", "192.0.2.2", "example.com"]
+
+[[checks]]
+check_id = "systemd-multi"
+type = "systemd"
+targets = ["caddy.service", "multi-user.target"]
+
+[[checks]]
+check_id = "dav-multi"
+type = "webdav"
+urls = ["https://dav.example.org/dav"]
+depth = 1
+
+[[checks]]
+check_id = "db-multi"
+type = "mysql"
+hosts = ["db1.example.org", "db2.example.org"]
+credential_file = "/etc/vshm/secrets/db.ini"
+tls_ca = "/etc/ssl/certs/ca-certificates.crt"
+query = "SELECT 1"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Checks) != 10 {
+		t.Fatalf("expected 10 expanded checks, got %d", len(cfg.Checks))
+	}
+	want := []struct {
+		id, typ, singular, pluralField string
+	}{
+		{"http-multi[0]", "http", "https://example.com/health", "URLs"},
+		{"http-multi[1]", "http", "https://example.org/health", "URLs"},
+		{"ping-multi[0]", "ping", "192.0.2.1", "Hosts"},
+		{"ping-multi[1]", "ping", "192.0.2.2", "Hosts"},
+		{"ping-multi[2]", "ping", "example.com", "Hosts"},
+		{"systemd-multi[0]", "systemd", "caddy.service", "Targets"},
+		{"systemd-multi[1]", "systemd", "multi-user.target", "Targets"},
+		{"dav-multi[0]", "webdav", "https://dav.example.org/dav", "URLs"},
+		{"db-multi[0]", "mysql", "db1.example.org", "Hosts"},
+		{"db-multi[1]", "mysql", "db2.example.org", "Hosts"},
+	}
+	for i, w := range want {
+		c := cfg.Checks[i]
+		if c.CheckID != w.id || c.Type != w.typ {
+			t.Errorf("checks[%d]: expected id=%q type=%q, got id=%q type=%q", i, w.id, w.typ, c.CheckID, c.Type)
+		}
+		got := c.URL
+		if w.typ == "ping" || w.typ == "mysql" {
+			got = c.Host
+		}
+		if w.typ == "systemd" {
+			got = c.Target
+		}
+		if got != w.singular {
+			t.Errorf("checks[%d] %q: singular target = %q, want %q", i, c.CheckID, got, w.singular)
+		}
+		if len(c.URLs) != 0 || len(c.Hosts) != 0 || len(c.Targets) != 0 {
+			t.Errorf("checks[%d] %q: plural fields not cleared: %+v", i, c.CheckID, c)
+		}
+	}
+	if err := Validate(cfg); err != nil {
+		t.Errorf("expanded config rejected: %v", err)
+	}
+}
+
+func TestLoadPluralTargetErrors(t *testing.T) {
+	base := `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "c"
+type = "%s"
+%s
+`
+	cases := []struct {
+		name    string
+		typ     string
+		body    string
+		wantErr string
+	}{
+		{"url and urls", "http", "url = \"https://a.example\"\nurls = [\"https://b.example\"]", "url and urls are mutually exclusive"},
+		{"host and hosts", "ping", "host = \"a\"\nhosts = [\"b\"]", "host and hosts are mutually exclusive"},
+		{"target and targets", "systemd", "target = \"a.service\"\ntargets = [\"b.service\"]", "target and targets are mutually exclusive"},
+		{"urls on ping", "ping", "host = \"a\"\nurls = [\"https://a.example\"]", "urls is only valid for http and webdav checks"},
+		{"hosts on http", "http", "url = \"https://a.example\"\nhosts = [\"b\"]", "hosts is only valid for ping and mysql checks"},
+		{"targets on ping", "ping", "host = \"a\"\ntargets = [\"b.service\"]", "targets is only valid for systemd checks"},
+		{"hosts with socket", "mysql", "hosts = [\"db1\", \"db2\"]\nsocket = \"/run/mysqld/mysqld.sock\"\ncredential_file = \"/etc/vshm/secrets/x.ini\"\nquery = \"SELECT 1\"", "hosts must not be set when socket is used"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeTempConfig(t, fmt.Sprintf(base, tc.typ, tc.body)))
+			if err == nil {
+				t.Fatalf("expected load error containing %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error %q does not contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateEmptyPluralListRequiresTarget(t *testing.T) {
+	cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "http-empty"
+type = "http"
+urls = []
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Validate(cfg)
+	if err == nil {
+		t.Fatal("expected validation error for empty urls list")
+	}
+	if !strings.Contains(err.Error(), "url is required for http checks") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateDetectsDerivedIDCollision(t *testing.T) {
+	cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "web"
+type = "http"
+urls = ["https://example.com"]
+
+[[checks]]
+check_id = "web[0]"
+type = "http"
+url = "https://example.org"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Validate(cfg)
+	if err == nil {
+		t.Fatal("expected duplicate check_id error")
+	}
+	if !strings.Contains(err.Error(), "duplicate check_id 'web[0]'") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}

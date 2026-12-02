@@ -62,6 +62,12 @@ type CheckConfig struct {
 	Query    string `toml:"query,omitempty"`
 	// WebDAV-specific fields (url and credential_file are shared with http)
 	Depth int `toml:"depth,omitempty"`
+	// Plural target lists: alternatives to the singular keys (url/host/target),
+	// mutually exclusive with them. Load expands each entry into its own check
+	// with a derived check_id "<check_id>[<index>]".
+	URLs    []string `toml:"urls,omitempty"`
+	Hosts   []string `toml:"hosts,omitempty"`
+	Targets []string `toml:"targets,omitempty"`
 }
 
 // CheckType represents the type of check.
@@ -118,7 +124,77 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("unknown keys in config: %s", strings.Join(keys, ", "))
 	}
 
+	// Expand plural target lists (urls/hosts/targets) into one check per
+	// entry, so validation and all downstream consumers only see singular keys.
+	if err := expandCheckTargets(&cfg); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
+}
+
+// expandCheckTargets expands the plural target lists of [[checks]] entries
+// (urls for http/webdav, hosts for ping/mysql, targets for systemd) into one
+// check per list entry with a derived check id "<check_id>[<index>]". The
+// singular keys keep working unchanged; singular and plural keys are mutually
+// exclusive, and a plural key is only valid for the check types that use that
+// target kind.
+func expandCheckTargets(cfg *Config) error {
+	expanded := make([]CheckConfig, 0, len(cfg.Checks))
+	for i, check := range cfg.Checks {
+		if len(check.URLs) > 0 && check.Type != string(CheckTypeHTTP) && check.Type != string(CheckTypeWebDAV) {
+			return fmt.Errorf("checks[%d]: urls is only valid for http and webdav checks", i)
+		}
+		if len(check.Hosts) > 0 && check.Type != string(CheckTypePing) && check.Type != string(CheckTypeMySQL) {
+			return fmt.Errorf("checks[%d]: hosts is only valid for ping and mysql checks", i)
+		}
+		if len(check.Targets) > 0 && check.Type != string(CheckTypeSystemd) {
+			return fmt.Errorf("checks[%d]: targets is only valid for systemd checks", i)
+		}
+		if check.URL != "" && len(check.URLs) > 0 {
+			return fmt.Errorf("checks[%d]: url and urls are mutually exclusive", i)
+		}
+		if check.Host != "" && len(check.Hosts) > 0 {
+			return fmt.Errorf("checks[%d]: host and hosts are mutually exclusive", i)
+		}
+		if check.Target != "" && len(check.Targets) > 0 {
+			return fmt.Errorf("checks[%d]: target and targets are mutually exclusive", i)
+		}
+		if check.Socket != "" && len(check.Hosts) > 0 {
+			return fmt.Errorf("checks[%d]: hosts must not be set when socket is used", i)
+		}
+
+		switch {
+		case len(check.URLs) > 0:
+			for j, u := range check.URLs {
+				c := check
+				c.CheckID = fmt.Sprintf("%s[%d]", check.CheckID, j)
+				c.URL = u
+				c.URLs = nil
+				expanded = append(expanded, c)
+			}
+		case len(check.Hosts) > 0:
+			for j, h := range check.Hosts {
+				c := check
+				c.CheckID = fmt.Sprintf("%s[%d]", check.CheckID, j)
+				c.Host = h
+				c.Hosts = nil
+				expanded = append(expanded, c)
+			}
+		case len(check.Targets) > 0:
+			for j, target := range check.Targets {
+				c := check
+				c.CheckID = fmt.Sprintf("%s[%d]", check.CheckID, j)
+				c.Target = target
+				c.Targets = nil
+				expanded = append(expanded, c)
+			}
+		default:
+			expanded = append(expanded, check)
+		}
+	}
+	cfg.Checks = expanded
+	return nil
 }
 
 // Validate validates the configuration according to wp01-config.md requirements.
@@ -441,13 +517,17 @@ func validateWebDAVCheck(check CheckConfig) error {
 	return nil
 }
 
-// isValidCheckID validates check ID format.
+// isValidCheckID validates check ID format. Besides the plain
+// [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63} form, a trailing "[<index>]" suffix is
+// accepted: it is the derived id of one target of a plural (urls/hosts/targets)
+// check entry.
 func isValidCheckID(id string) bool {
 	if id == "" {
 		return false
 	}
-	// Must start with alphanumeric, followed by 0-63 alphanumeric/underscore/dot/hyphen characters
-	matched, _ := regexp.MatchString(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`, id)
+	// Must start with alphanumeric, followed by 0-63 alphanumeric/underscore/dot/hyphen
+	// characters, optionally with a derived "[<index>]" suffix from plural target lists
+	matched, _ := regexp.MatchString(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}(\[\d+\])?$`, id)
 	return matched
 }
 
