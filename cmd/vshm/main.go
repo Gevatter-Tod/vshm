@@ -120,9 +120,26 @@ func main() {
 			fmt.Fprintf(os.Stderr, "test-matrix: %v\n", err)
 			os.Exit(1)
 		}
+	case "add-check":
+		if err := cli.AddCheck(ctx, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "add-check: %v\n", err)
+			os.Exit(1)
+		}
+	case "remove-check":
+		checkID, configPath := "", ""
+		if len(args) >= 2 {
+			checkID = args[1]
+		}
+		if len(args) >= 3 {
+			configPath = args[2]
+		}
+		if err := cli.RemoveCheck(ctx, checkID, configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "remove-check: %v\n", err)
+			os.Exit(1)
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", args[0])
-		fmt.Fprintf(os.Stderr, "Available commands: version, validate-config, validate-matrix, check [ID] [config], once [config] [stateDir], status [stateDir], test-matrix, run [config] [stateDir]\n")
+		fmt.Fprintf(os.Stderr, "Available commands: version, validate-config, validate-matrix, check [ID] [config], once [config] [stateDir], status [stateDir], test-matrix, run [config] [stateDir], add-check [flags] [config], remove-check <check_id> [config]\n")
 		os.Exit(1)
 	}
 }

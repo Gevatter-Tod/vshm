@@ -10,11 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"github.com/Gevatter-Tod/vshm/internal/sqlsafe"
 )
 
@@ -100,25 +98,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
-
-	var cfg Config
-	meta, err := toml.Decode(string(data), &cfg)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
-	}
-
-	// Strict unknown-key detection: any key not mapped to the schema is an
-	// error (spec §2/§8: unknown keys fail clearly).
-	if undecoded := meta.Undecoded(); len(undecoded) > 0 {
-		keys := make([]string, 0, len(undecoded))
-		for _, k := range undecoded {
-			keys = append(keys, k.String())
-		}
-		sort.Strings(keys)
-		return nil, fmt.Errorf("unknown keys in config: %s", strings.Join(keys, ", "))
-	}
-
-	return &cfg, nil
+	return Parse(data)
 }
 
 // Validate validates the configuration according to wp01-config.md requirements.
