@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -666,5 +667,170 @@ func TestCheckRunHostnameMismatchWarning(t *testing.T) {
 	// httptest.TLS uses a cert that matches the test server's address
 	if !result.Success {
 		t.Logf("Result: Success=%v, ReasonCode=%s, Reason=%s", result.Success, result.ReasonCode, result.Reason)
+	}
+}
+
+// --- Test: learned expected-status baseline (issue #5) ---
+
+// fakeBaselines is an in-memory BaselineStore for tests.
+type fakeBaselines struct {
+	mu sync.Mutex
+	m  map[string]int
+}
+
+func newFakeBaselines() *fakeBaselines { return &fakeBaselines{m: map[string]int{}} }
+
+func (f *fakeBaselines) GetCheckBaseline(_ context.Context, checkID string) (int, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, ok := f.m[checkID]
+	return st, ok, nil
+}
+
+func (f *fakeBaselines) SetCheckBaseline(_ context.Context, checkID string, status int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.m[checkID] = status
+	return nil
+}
+
+func (f *fakeBaselines) get(checkID string) (int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	st, ok := f.m[checkID]
+	return st, ok
+}
+
+func TestCheckRunLearnsBaselineOnFirstRun(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	bs := newFakeBaselines()
+	check := New(nil, bs)
+	cfg := &scheduler.Spec{ID: "learn-204", Typ: "http", URL: server.URL}
+
+	result := check.Run(context.Background(), cfg)
+
+	if !result.Success {
+		t.Fatalf("Expected Success=true on first run (learned 204), got false. Reason: %s", result.Reason)
+	}
+	if st, ok := bs.get("learn-204"); !ok || st != http.StatusNoContent {
+		t.Errorf("Expected learned baseline 204 for learn-204, got %d (ok=%v)", st, ok)
+	}
+	if !strings.Contains(result.Reason, "learned") {
+		t.Errorf("Expected reason to mention the learned baseline, got %q", result.Reason)
+	}
+}
+
+func TestCheckRunUsesLearnedBaselineOnLaterRuns(t *testing.T) {
+	status := http.StatusNoContent
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+	}))
+	defer server.Close()
+
+	bs := newFakeBaselines()
+	check := New(nil, bs)
+	cfg := &scheduler.Spec{ID: "learned-cmp", Typ: "http", URL: server.URL}
+
+	if res := check.Run(context.Background(), cfg); !res.Success {
+		t.Fatalf("first run should learn 204 and succeed: %s", res.Reason)
+	}
+	// Same status again: still success, no re-learn.
+	if res := check.Run(context.Background(), cfg); !res.Success {
+		t.Fatalf("second run against learned baseline should succeed: %s", res.Reason)
+	}
+	// Endpoint now answers differently: incident.
+	status = http.StatusInternalServerError
+	res := check.Run(context.Background(), cfg)
+	if res.Success {
+		t.Error("Expected Success=false when response differs from learned baseline, got true")
+	}
+	if res.ReasonCode != "http_failed" {
+		t.Errorf("Expected ReasonCode 'http_failed', got %q", res.ReasonCode)
+	}
+	// The baseline must not have been overwritten by the failing run.
+	if st, _ := bs.get("learned-cmp"); st != http.StatusNoContent {
+		t.Errorf("Baseline changed on failure: got %d, want 204", st)
+	}
+}
+
+func TestCheckRunExplicitExpectedStatusWinsOverBaseline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	bs := newFakeBaselines()
+	if err := bs.SetCheckBaseline(context.Background(), "pinned", http.StatusNoContent); err != nil {
+		t.Fatal(err)
+	}
+	check := New(nil, bs)
+	cfg := &scheduler.Spec{ID: "pinned", Typ: "http", URL: server.URL, ExpectedStatus: 200}
+
+	result := check.Run(context.Background(), cfg)
+
+	if result.Success {
+		t.Error("Expected Success=false: explicit expected_status=200 must take precedence over learned 204")
+	}
+	if st, _ := bs.get("pinned"); st != http.StatusNoContent {
+		t.Errorf("Explicit expected_status must not touch the baseline, got %d", st)
+	}
+}
+
+func TestCheckRunDoesNotLearnOnConnectionError(t *testing.T) {
+	bs := newFakeBaselines()
+	check := New(nil, bs)
+	cfg := &scheduler.Spec{ID: "no-learn-on-error", Typ: "http", URL: "http://127.0.0.1:1"}
+
+	result := check.Run(context.Background(), cfg)
+
+	if result.Success {
+		t.Error("Expected Success=false for unreachable host, got true")
+	}
+	if _, ok := bs.get("no-learn-on-error"); ok {
+		t.Error("No baseline must be stored when no HTTP response was received")
+	}
+}
+
+func TestCheckRunDoesNotLearnWhenBodyAssertionFails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+		fmt.Fprintln(w, "unexpected-body")
+	}))
+	defer server.Close()
+
+	bs := newFakeBaselines()
+	check := New(nil, bs)
+	cfg := &scheduler.Spec{ID: "no-learn-on-body-fail", Typ: "http", URL: server.URL, BodyContains: "healthy"}
+
+	result := check.Run(context.Background(), cfg)
+
+	if result.Success {
+		t.Error("Expected Success=false when body assertion fails, got true")
+	}
+	if _, ok := bs.get("no-learn-on-body-fail"); ok {
+		t.Error("Baseline must only be learned on a fully successful first response")
+	}
+}
+
+func TestCheckRunWithoutBaselineStoreKeepsDefault200(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	check := New(nil)
+	cfg := &scheduler.Spec{ID: "no-store-204", Typ: "http", URL: server.URL}
+
+	result := check.Run(context.Background(), cfg)
+
+	if result.Success {
+		t.Error("Expected Success=false for 204 without a baseline store (default 200), got true")
+	}
+	if result.ReasonCode != "http_failed" {
+		t.Errorf("Expected ReasonCode 'http_failed', got %q", result.ReasonCode)
 	}
 }
