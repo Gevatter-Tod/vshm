@@ -13,8 +13,11 @@
 #     service can read/write the matrix-commander-rs credentials and crypto store
 #     in the vshm home directory (the unit's ProtectSystem=strict keeps the rest
 #     of the filesystem read-only)
-#   - net.ipv4.ping_group_range limited to the vshm group, so ping works without
-#     cap_net_raw (which NoNewPrivileges=true blocks); applying it is mandatory
+#   - net.ipv4.ping_group_range extended (never narrowed) to also cover the vshm
+#     group, so ping works without cap_net_raw (which NoNewPrivileges=true blocks);
+#     applied before anything is installed; in restricted environments where the
+#     sysctl is read-only, set VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue with a
+#     warning instead of aborting
 #   - vshm itself is never executed as root (avoids root-owned state files)
 #
 # Usage: sudo ./install-vshm.sh
@@ -22,6 +25,8 @@
 #   VSHM_SHA256=<hex>   expected SHA256 of the vshm binary (verified if set)
 #   MCR_URL=<url>       explicit matrix-commander-rs download URL (binary or .tar.gz)
 #   MCR_SHA256=<hex>    expected SHA256 of the matrix-commander-rs download
+#   VSHM_ALLOW_PING_RANGE_FAILURE=1   continue with a warning if
+#                                     net.ipv4.ping_group_range cannot be applied
 set -euo pipefail
 
 REPO="Gevatter-Tod/vshm"
@@ -99,6 +104,25 @@ RAW="https://raw.githubusercontent.com/$REPO/$TAG"
 fetch "$RAW/packaging/vshm.service" -o "$TMP/vshm.service" || die "could not fetch packaging/vshm.service (ref $TAG)"
 fetch "$RAW/config/example.toml"    -o "$TMP/example.toml" || die "could not fetch config/example.toml (ref $TAG)"
 
+# --- 2b. Verify the unit on the temporary copy, before anything is installed ---
+# A unit that fails verification must never reach /usr/lib/systemd or stop an
+# already-running service, so this runs before any file is written and before
+# the upgrade path stops vshm. (Benign warnings about unrelated units do not
+# abort; only real errors do.)
+if command -v systemd-analyze >/dev/null 2>&1; then
+    VERIFY_OUT="$(systemd-analyze verify "$TMP/vshm.service" 2>&1)" && VERIFY_RC=0 || VERIFY_RC=$?
+    if [ ! -x "$BIN_DST" ]; then
+        # Fresh install: /usr/bin/vshm is not in place yet, so verify's
+        # "not executable" complaint about ExecStart is expected — filter it.
+        VERIFY_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -vF 'Command /usr/bin/vshm is not executable' || true)"
+    fi
+    if [ "$VERIFY_RC" -ne 0 ] && [ -n "$VERIFY_OUT" ]; then
+        printf '%s\n' "$VERIFY_OUT" >&2
+        die "systemd-analyze verify reported problems for the unit from $TAG (see above) — not installing it; fix the unit upstream and re-run"
+    fi
+    log "systemd-analyze verify passed for the unit from $TAG"
+fi
+
 # --- 3. Service account and protected paths (idempotent) ---
 if ! getent passwd vshm >/dev/null 2>&1; then
     useradd -r -m -d /home/vshm -s /usr/sbin/nologin vshm
@@ -112,13 +136,57 @@ if [ ! -d "$VSHM_HOME" ]; then
         *) die "existing user 'vshm' has home '$VSHM_HOME', which does not exist and lies outside /home and /var/lib — create it manually (install -d -o vshm -g vshm -m 0700 '$VSHM_HOME') or set another home (usermod -d /home/vshm vshm), then re-run" ;;
     esac
 elif [ "$(stat -c %U "$VSHM_HOME")" != "vshm" ]; then
-    # The service must be able to write the Matrix credentials/crypto store under
-    # $VSHM_HOME, so repair the ownership explicitly instead of refusing.
-    warn "home '$VSHM_HOME' of user 'vshm' is owned by $(stat -c %U "$VSHM_HOME"), not vshm — chowning it to vshm:vshm so the service can write its Matrix state there"
-    chown vshm:vshm "$VSHM_HOME"
+    # Intentional refusal: this script runs as root and must not take ownership
+    # of whatever directory the vshm home happens to point at (/root, a shared
+    # folder, ...). The admin fixes the ownership explicitly.
+    die "home '$VSHM_HOME' of user 'vshm' is owned by $(stat -c %U "$VSHM_HOME"), not vshm — refusing to touch it; fix it manually (chown vshm:vshm '$VSHM_HOME') or point the home elsewhere (usermod -d /home/vshm vshm), then re-run"
 fi
 VSHM_GID="$(getent group vshm | cut -d: -f3)"
 [ -n "$VSHM_GID" ] || die "group 'vshm' not found"
+
+# --- 3b. Unprivileged ping: extend net.ipv4.ping_group_range to cover the vshm
+#         group — before anything is installed and before the service is stopped ---
+# NoNewPrivileges=true makes ping's file capability (cap_net_raw) ineffective and
+# the sandbox is deliberately never weakened, so an unprivileged ICMP echo socket
+# via net.ipv4.ping_group_range is the only way ping checks can pass under
+# systemd. The existing system-wide range is extended to also cover the vshm
+# group — never narrowed — so other users on the host keep their ping access.
+PGR_OK=0
+PGR_CUR="$(sysctl -n net.ipv4.ping_group_range 2>/dev/null || true)"
+if [ -n "$PGR_CUR" ]; then
+    read -r PGR_MIN PGR_MAX <<< "$PGR_CUR"
+else
+    PGR_MIN=0
+    PGR_MAX=2147483647
+fi
+if [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; then
+    NEW_MIN="$PGR_MIN"
+    NEW_MAX="$PGR_MAX"
+    PGR_OK=1
+    log "net.ipv4.ping_group_range already covers the vshm group $VSHM_GID (current: $PGR_MIN $PGR_MAX) — leaving it unchanged"
+else
+    NEW_MIN=$(( PGR_MIN < VSHM_GID ? PGR_MIN : VSHM_GID ))
+    NEW_MAX=$(( PGR_MAX > VSHM_GID ? PGR_MAX : VSHM_GID ))
+fi
+printf '# Managed by install-vshm.sh — allow unprivileged ping; existing range preserved, extended to cover group vshm\nnet.ipv4.ping_group_range = %s %s\n' \
+    "$NEW_MIN" "$NEW_MAX" > "$SYSCTL_DST"
+chmod 0644 "$SYSCTL_DST"
+if [ "$PGR_OK" -eq 0 ]; then
+    if sysctl -q -p "$SYSCTL_DST" >/dev/null 2>&1; then
+        read -r PGR_MIN PGR_MAX <<< "$(sysctl -n net.ipv4.ping_group_range)"
+        if [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; then
+            PGR_OK=1
+            log "extended net.ipv4.ping_group_range to $NEW_MIN $NEW_MAX so it covers the vshm group $VSHM_GID ($SYSCTL_DST)"
+        fi
+    fi
+fi
+if [ "$PGR_OK" -ne 1 ]; then
+    if [ "${VSHM_ALLOW_PING_RANGE_FAILURE:-0}" = "1" ]; then
+        warn "net.ipv4.ping_group_range does not cover the vshm group $VSHM_GID and could not be applied ($SYSCTL_DST) — ping checks will fail under systemd; continuing because VSHM_ALLOW_PING_RANGE_FAILURE=1"
+    else
+        die "could not apply $SYSCTL_DST — without net.ipv4.ping_group_range covering group $VSHM_GID, ping checks fail under NoNewPrivileges=true; apply it manually (sysctl -w net.ipv4.ping_group_range=\"$NEW_MIN $NEW_MAX\") and re-run, or set VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue anyway (e.g. in containers where the sysctl is read-only)"
+    fi
+fi
 
 as_vshm() {
     if command -v runuser >/dev/null 2>&1; then
@@ -231,11 +299,11 @@ if [ -x "$BIN_DST" ]; then
     fi
 fi
 
-# --- 7. Install binary and unit ---
+# --- 7. Install binary and unit (unit already verified on the temp copy in 2b) ---
 install -m 0755 "$BIN" "$BIN_DST"
 install -m 0644 "$TMP/vshm.service" "$UNIT_DST"
 
-# --- 7b. Local overrides: Matrix credentials in home, unprivileged ping ---
+# --- 7b. Local override: Matrix credentials in home ---
 # The upstream unit sets ProtectHome=true (hides $VSHM_HOME) and
 # ProtectSystem=strict (whole filesystem read-only). Expose only the vshm home
 # and make exactly that path writable, so matrix-commander-rs can read/write
@@ -253,27 +321,6 @@ EOF
 chmod 0644 "$DROPIN_DST"
 log "installed drop-in $DROPIN_DST (ProtectHome=tmpfs, BindPaths=$VSHM_HOME, ReadWritePaths=$VSHM_HOME)"
 
-# NoNewPrivileges=true makes ping's file capability (cap_net_raw) ineffective,
-# and the sandbox is deliberately never weakened (no AmbientCapabilities), so
-# unprivileged ICMP echo via net.ipv4.ping_group_range is the only way ping
-# checks can pass under systemd. Applying it is therefore mandatory: fail the
-# install instead of warning, and verify the effective range covers the vshm
-# group end-to-end.
-printf '# Managed by install-vshm.sh — allow unprivileged ping for group vshm\nnet.ipv4.ping_group_range = %s %s\n' \
-    "$VSHM_GID" "$VSHM_GID" > "$SYSCTL_DST"
-chmod 0644 "$SYSCTL_DST"
-sysctl -q -p "$SYSCTL_DST" >/dev/null \
-    || die "could not apply $SYSCTL_DST — without net.ipv4.ping_group_range covering group $VSHM_GID, ping checks fail under NoNewPrivileges=true; apply it manually (sysctl -w net.ipv4.ping_group_range=\"$VSHM_GID $VSHM_GID\") and re-run"
-read -r PGR_MIN PGR_MAX <<< "$(sysctl -n net.ipv4.ping_group_range)"
-{ [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; } \
-    || die "net.ipv4.ping_group_range is '$PGR_MIN $PGR_MAX' but must cover the vshm group $VSHM_GID — ping checks would fail under systemd"
-log "set net.ipv4.ping_group_range = $VSHM_GID $VSHM_GID (effective range: $PGR_MIN $PGR_MAX) ($SYSCTL_DST)"
-
-# A unit that fails verification must not be installed silently.
-if command -v systemd-analyze >/dev/null 2>&1; then
-    systemd-analyze verify "$UNIT_DST" \
-        || die "systemd-analyze verify reported errors for $UNIT_DST (see above) — fix the unit and re-run instead of installing a broken service"
-fi
 systemctl daemon-reload
 log "installed $BIN_DST and $UNIT_DST ($TAG)"
 
