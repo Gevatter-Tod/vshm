@@ -28,8 +28,10 @@ LockPersonality=true
 RestrictSUIDSGID=true
 # AF_UNIX keeps the read-only systemd system-bus socket reachable (the
 # filesystem stays read-only under ProtectSystem=strict, so bus access cannot
-# modify anything); AF_INET/AF_INET6 permit the outbound Matrix delivery.
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# modify anything); AF_INET/AF_INET6 permit the outbound Matrix delivery and
+# DNS; AF_NETLINK is required by network/interface checks (link and address
+# enumeration) and by some ping implementations.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 
 # Journal is the sole logging destination; logs are bounded/sanitized and rely
 # on host journald rotation.
