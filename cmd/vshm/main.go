@@ -55,14 +55,28 @@ func main() {
 			os.Exit(1)
 		}
 	case "check":
-		checkID, configPath := "", ""
-		if len(args) >= 2 {
-			checkID = args[1]
+		checkID, configPath, stateDir := "", "", ""
+		relearn := false
+		positional := args[1:]
+		filtered := positional[:0]
+		for _, a := range positional {
+			if a == "--relearn" {
+				relearn = true
+			} else {
+				filtered = append(filtered, a)
+			}
 		}
-		if len(args) >= 3 {
-			configPath = args[2]
+		positional = filtered
+		if len(positional) >= 1 {
+			checkID = positional[0]
 		}
-		if err := cli.RunCheck(ctx, checkID, configPath); err != nil {
+		if len(positional) >= 2 {
+			configPath = positional[1]
+		}
+		if len(positional) >= 3 {
+			stateDir = positional[2]
+		}
+		if err := cli.RunCheck(ctx, checkID, configPath, stateDir, relearn); err != nil {
 			fmt.Fprintf(os.Stderr, "check: %v\n", err)
 			os.Exit(1)
 		}
@@ -122,7 +136,7 @@ func main() {
 		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", args[0])
-		fmt.Fprintf(os.Stderr, "Available commands: version, validate-config, validate-matrix, check [ID] [config], once [config] [stateDir], status [stateDir], test-matrix, run [config] [stateDir]\n")
+		fmt.Fprintf(os.Stderr, "Available commands: version, validate-config, validate-matrix, check [ID] [config] [--relearn] [stateDir], once [config] [stateDir], status [stateDir], test-matrix, run [config] [stateDir]\n")
 		os.Exit(1)
 	}
 }

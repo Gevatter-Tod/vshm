@@ -74,11 +74,13 @@ func newObserver(hostName string, store model.Store, logger *logging.Logger) (sc
 }
 
 // buildEntries registers all check adapters and resolves the configured
-// checks into scheduler entries (effective interval/timeout applied).
-func buildEntries(cfg *config.Config, logger *logging.Logger) ([]scheduler.Entry, error) {
+// checks into scheduler entries (effective interval/timeout applied). The
+// baselines seam (nil for ad-hoc runs without a store) lets the http adapter
+// learn and compare the expected status code from persisted baselines.
+func buildEntries(cfg *config.Config, logger *logging.Logger, baselines http.BaselineStore) ([]scheduler.Entry, error) {
 	reg := scheduler.NewRegistry()
 	for _, c := range []model.Check{
-		systemd.New(logger), http.New(logger), ping.New(logger), mysql.New(logger), webdav.New(logger),
+		systemd.New(logger), http.New(logger, baselines), ping.New(logger), mysql.New(logger), webdav.New(logger),
 	} {
 		if err := reg.Register(c.Type(), c); err != nil {
 			return nil, err
@@ -92,8 +94,8 @@ func buildEntries(cfg *config.Config, logger *logging.Logger) ([]scheduler.Entry
 }
 
 // newScheduler resolves the configured checks into a scheduler.
-func newScheduler(cfg *config.Config, observer scheduler.Observer, pruner scheduler.Pruner, logger *logging.Logger) (*scheduler.Scheduler, error) {
-	entries, err := buildEntries(cfg, logger)
+func newScheduler(cfg *config.Config, observer scheduler.Observer, pruner scheduler.Pruner, logger *logging.Logger, baselines http.BaselineStore) (*scheduler.Scheduler, error) {
+	entries, err := buildEntries(cfg, logger, baselines)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +150,7 @@ func RunOnce(ctx context.Context, configPath, stateDir string, opts ...Option) e
 		return err
 	}
 	printed := &printingObserver{inner: observer}
-	sched, err := newScheduler(cfg, printed, store, logger)
+	sched, err := newScheduler(cfg, printed, store, logger, store)
 	if err != nil {
 		return err
 	}
@@ -194,11 +196,14 @@ func (p *printingObserver) Observe(ctx context.Context, r model.CheckResult) err
 
 // RunCheck runs the named check, or every configured check when checkID is
 // empty, exactly once with the check's effective timeout as the single
-// absolute deadline. It never opens the store: no incident state is changed
-// and nothing is sent. One sanitized result line is printed per check plus a
-// summary; a nonzero error is returned when any check failed or the ID is
-// unknown.
-func RunCheck(ctx context.Context, checkID, configPath string) error {
+// absolute deadline. By default it never opens the store: no incident state is
+// changed and nothing is sent. With relearn=true it opens the store in
+// stateDir, deletes the learned expected-status baseline of the selected
+// checks and runs them against the store, so the first successful response
+// re-learns and persists the new baseline. One sanitized result line is
+// printed per check plus a summary; a nonzero error is returned when any
+// check failed or the ID is unknown.
+func RunCheck(ctx context.Context, checkID, configPath, stateDir string, relearn bool) error {
 	if configPath == "" {
 		configPath = config.GetConfigPath()
 	}
@@ -210,8 +215,22 @@ func RunCheck(ctx context.Context, checkID, configPath string) error {
 		return fmt.Errorf("failed to validate config: %w", err)
 	}
 
+	var baselines http.BaselineStore
+	var store *storage.SQLiteStore
+	if relearn {
+		store, err = openStore(ctx, stateDir)
+		if err != nil {
+			if errors.Is(err, storage.ErrAlreadyRunning) {
+				return fmt.Errorf("cannot relearn while another vshm process holds the state lock: %w (stop the agent first)", err)
+			}
+			return err
+		}
+		defer store.Close()
+		baselines = store
+	}
+
 	logger := logging.New("vshm: ")
-	entries, err := buildEntries(cfg, logger)
+	entries, err := buildEntries(cfg, logger, baselines)
 	if err != nil {
 		return err
 	}
@@ -231,6 +250,14 @@ func RunCheck(ctx context.Context, checkID, configPath string) error {
 				ids = append(ids, e.Config.CheckID())
 			}
 			return fmt.Errorf("unknown check ID %q (configured: %s)", checkID, strings.Join(ids, ", "))
+		}
+	}
+
+	if relearn {
+		for _, e := range selected {
+			if _, err := store.DeleteCheckBaseline(ctx, e.Config.CheckID()); err != nil {
+				return fmt.Errorf("reset learned baseline for %q: %w", e.Config.CheckID(), err)
+			}
 		}
 	}
 
@@ -397,6 +424,19 @@ func Status(ctx context.Context, stateDir string) error {
 	for _, k := range states {
 		fmt.Printf("    %s: %d\n", k, status.OutboxCounts[model.DeliveryState(k)])
 	}
+	baselines, err := store.ListCheckBaselines(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list learned baselines: %w", err)
+	}
+	fmt.Printf("  Learned HTTP Baselines:\n")
+	if len(baselines) == 0 {
+		fmt.Printf("    (none)\n")
+	}
+	for _, b := range baselines {
+		fmt.Printf("    %s: expected_status=%d (learned %s, updated %s)\n",
+			b.CheckID, b.ExpectedStatus,
+			b.LearnedAt.UTC().Format(time.RFC3339), b.UpdatedAt.UTC().Format(time.RFC3339))
+	}
 	return nil
 }
 
@@ -435,7 +475,7 @@ func RunAgent(ctx context.Context, configPath, stateDir string, opts ...Option) 
 	defer store.Close()
 
 	logger := logging.New("vshm: ")
-	entries, err := buildEntries(cfg, logger)
+	entries, err := buildEntries(cfg, logger, store)
 	if err != nil {
 		return err
 	}
@@ -569,7 +609,7 @@ func ValidateMatrix(ctx context.Context, cliPath, configPath, roomID string) err
 			}
 		}
 	}
-
+	
 	// Validate the matrix CLI
 	// cryptoStorePath is empty - matrix-commander-rs manages its own store
 	result, err := matrixtransport.ValidateMatrixCLI(ctx, cliPath, configPath, "", roomID, logger)
@@ -583,7 +623,7 @@ func ValidateMatrix(ctx context.Context, cliPath, configPath, roomID string) err
 		fmt.Printf("  Reason: %s\n", result.Reason)
 		return fmt.Errorf("matrix validation failed: %w", err)
 	}
-
+	
 	fmt.Printf("Matrix validation PASSED\n")
 	fmt.Printf("\nValidation details:\n")
 	fmt.Printf("  CLI: %s (found)\n", cliPath)
@@ -631,7 +671,7 @@ func TestMatrix(ctx context.Context, cliPath, roomID, message string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create transport: %w", err)
 	}
-
+	
 	// Validate first
 	compat, err := transport.Validate(ctx)
 	if err != nil {
@@ -640,7 +680,7 @@ func TestMatrix(ctx context.Context, cliPath, roomID, message string) error {
 	if !compat.Compatible {
 		return fmt.Errorf("transport not compatible: %s", compat.Reason)
 	}
-
+	
 	// Send test message
 	if message == "" {
 		message = "vshm test message"
@@ -652,7 +692,7 @@ func TestMatrix(ctx context.Context, cliPath, roomID, message string) error {
 	if err != nil {
 		return fmt.Errorf("test send failed: %w", err)
 	}
-
+	
 	fmt.Printf("Test message outcome: %s\n", outcome)
 	
 	if outcome == model.DeliverySuccess {
@@ -660,6 +700,6 @@ func TestMatrix(ctx context.Context, cliPath, roomID, message string) error {
 	} else {
 		fmt.Printf("Warning: test message outcome was %s (may still succeed on retry)\n", outcome)
 	}
-
+	
 	return nil
 }
