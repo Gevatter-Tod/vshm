@@ -25,4 +25,7 @@ CREATE TABLE IF NOT EXISTS outbox (
   enqueued_at TEXT NOT NULL, status TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, finished_at TEXT, last_reason TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS outbox_pending ON outbox(status, next_attempt_at);
+CREATE TABLE IF NOT EXISTS check_baselines (
+  check_id TEXT PRIMARY KEY, expected_status INTEGER NOT NULL,
+  learned_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 `
