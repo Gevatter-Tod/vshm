@@ -16,8 +16,10 @@ v1 scope: Linux amd64 with systemd only. The agent is a single C-free binary at
 | `vshm status [stateDir]` | last observations/ages, incidents, pending/delivery/discard counts and reasons, storage fault, DB health | 0 / 1 |
 | `vshm test-matrix [cli] [room] [message]` | the **only** command that sends an explicit test message | 0 sent / 1 failed |
 | `vshm run [config] [stateDir]` | the agent in foreground (what systemd runs): all checks run promptly at startup; failure/recovery messages are sent as soon as they are recorded; the current-date report is sent via Matrix right after the startup pass (date key prevents duplicates); afterwards checks/reports follow the configured schedule | 0 on clean shutdown / nonzero on error or cleanup failure |
+| `vshm help [command]` | usage overview with the full command list; `vshm --help`, `vshm -h` and bare `vshm` print the same overview, `vshm help <command>` / `vshm <command> --help` print command-specific usage (arguments, behavior notes); pure local command — no config file, state dir or network needed | 0 / 1 for `vshm help <unknown>` |
 
-Errors are nonzero and sanitized (no secrets, SQL text, or row values in output).
+Errors are nonzero and sanitized (no secrets, SQL text, or row values in output); unknown
+commands and unknown flags print the usage overview to stderr and exit nonzero.
 Default paths: config `/etc/vshm/vshm.toml`, state `/var/lib/vshm`.
 
 ## Installation

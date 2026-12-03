@@ -8,7 +8,9 @@ vshm is a single-binary host monitoring agent that runs under systemd. It consis
   mutation, no send, nothing persisted), `once` (one full monitoring pass on the worker pool —
   observations recorded through the incident/outbox pipeline, one sanitized line per check plus a
   summary, then exit), `status` (observations/ages, incidents, outbox counts+reasons, storage fault),
-  `test-matrix` (the only sending command: explicit encrypted test), `run` (foreground agent).
+  `test-matrix` (the only sending command: explicit encrypted test), `run` (foreground agent),
+  `help [command]` (usage overview, or command-specific usage via `vshm --help` / `vshm help` /
+  `vshm <command> --help`; pure local command — no config, state dir or network needed, exits 0).
   `run` wires the scheduler (WP-03), the daily report scheduler (WP-11) and the outbox delivery loop
   (WP-12) on the fail-closed Matrix transport: Matrix validation is never a startup prerequisite —
   delivery fails closed while monitoring and persistence continue. Startup behavior: every check
@@ -17,7 +19,8 @@ vshm is a single-binary host monitoring agent that runs under systemd. It consis
   completes, the current-date report is enqueued and sent immediately (the per-date dedupe key
   prevents duplicates), then reports follow the configured schedule. The outbox loop also processes
   one batch immediately at start, so events left pending before a restart are retried promptly.
-  Errors exit nonzero, sanitized.
+  Errors exit nonzero, sanitized; unknown commands and unknown flags print the usage overview to
+  stderr and exit nonzero.
   See `docs/operations.md`. Startup delivery mechanics: `outbox.Manager.Flush` processes one
   pending batch on demand (coalescing with the loop, which also processes one batch immediately at
   start so pre-restart pending events are retried promptly); `reports.ReportNow` is idempotent per

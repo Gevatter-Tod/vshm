@@ -28,14 +28,40 @@ func main() {
 	// Parse command line arguments
 	args := os.Args[1:]
 	if len(args) == 0 {
-		// No arguments, show version
-		fmt.Println(cli.Version())
+		// No arguments: show the usage overview (pure local command — no
+		// config, state dir or network needed)
+		cli.PrintUsage(os.Stdout)
 		return
+	}
+
+	// For a known command, `vshm <command> --help` prints command-specific
+	// usage and exits 0; an unknown flag prints the overview to stderr and
+	// exits nonzero (errors exit nonzero, sanitized).
+	if _, known := cli.CommandUsage(args[0]); known {
+		if cli.HasHelpFlag(args[1:]) {
+			cli.PrintCommandUsage(os.Stdout, args[0])
+			return
+		}
+		if f := cli.UnknownFlag(args[1:]); f != "" {
+			fmt.Fprintf(os.Stderr, "unknown flag for %s: %s\n", args[0], f)
+			cli.PrintUsage(os.Stderr)
+			os.Exit(1)
+		}
 	}
 
 	switch args[0] {
 	case "version", "-v", "--version":
 		fmt.Println(cli.Version())
+	case "help", "--help", "-h":
+		if len(args) >= 2 {
+			if !cli.PrintCommandUsage(os.Stdout, args[1]) {
+				fmt.Fprintf(os.Stderr, "unknown command: %s\n", args[1])
+				cli.PrintUsage(os.Stderr)
+				os.Exit(1)
+			}
+			return
+		}
+		cli.PrintUsage(os.Stdout)
 	case "validate-config":
 		configPath := ""
 		if len(args) >= 2 {
@@ -162,7 +188,7 @@ func main() {
 		}
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n", args[0])
-		fmt.Fprintf(os.Stderr, "Available commands: version, validate-config, validate-matrix, check [ID] [config], once [config] [stateDir], status [stateDir], test-matrix, run [config] [stateDir]\n")
+		cli.PrintUsage(os.Stderr)
 		os.Exit(1)
 	}
 }
