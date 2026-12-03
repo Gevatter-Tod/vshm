@@ -108,9 +108,11 @@ func TestFirstFailureOpensIncidentAndEnqueuesOneEvent(t *testing.T) {
 	}
 }
 
-// Repeat failures: one distinct event each, no duplicate incident, the
-// original incident start is preserved, last failure is updated.
-func TestRepeatFailuresGetDistinctEventsAndKeepIncident(t *testing.T) {
+// Repeat failures while the incident is open enqueue no further event (one
+// Matrix message per incident, not per observation), but the observation and
+// last-failure update still persist: no duplicate incident, the original
+// incident start is preserved, last failure is updated.
+func TestRepeatFailuresEnqueueNoEventAndKeepIncident(t *testing.T) {
 	store := fake.NewStore()
 	svc := newService(t, store, newTestClock())
 	t1 := t0
@@ -124,19 +126,22 @@ func TestRepeatFailuresGetDistinctEventsAndKeepIncident(t *testing.T) {
 	}
 
 	events := store.OutboxEvents()
-	if len(events) != 2 {
-		t.Fatalf("events = %d, want 2 (one per failed observation)", len(events))
+	if len(events) != 1 {
+		t.Fatalf("events = %d, want 1 (repeat failure must not notify again)", len(events))
 	}
-	if events[0].ID == events[1].ID {
-		t.Errorf("repeat failure reused event ID %q", events[0].ID)
+	if !strings.Contains(events[0].Payload, "event=failure") {
+		t.Errorf("event payload missing event=failure: %q", events[0].Payload)
 	}
-	for i, ev := range events {
-		if !strings.Contains(ev.Payload, "event=failure") {
-			t.Errorf("event %d payload missing event=failure: %q", i, ev.Payload)
-		}
+	if !strings.Contains(events[0].Payload, formatLocal(t1)) {
+		t.Errorf("failure event carries wrong time: %q", events[0].Payload)
 	}
-	if !strings.Contains(events[1].Payload, formatLocal(t2)) {
-		t.Errorf("second event carries wrong time: %q", events[1].Payload)
+
+	// Both observations and both incident mutations were persisted.
+	if n := len(store.Observations()); n != 2 {
+		t.Errorf("observations = %d, want 2 (repeat failure still recorded)", n)
+	}
+	if n := len(store.Mutations()); n != 2 {
+		t.Errorf("mutations = %d, want 2 (repeat failure still updates last failure)", n)
 	}
 
 	inc, _ := store.Incident("nginx")
@@ -148,9 +153,6 @@ func TestRepeatFailuresGetDistinctEventsAndKeepIncident(t *testing.T) {
 	}
 	if !inc.LastFailure.Equal(t2) {
 		t.Errorf("LastFailure = %v, want %v", inc.LastFailure, t2)
-	}
-	if n := len(store.Mutations()); n != 2 {
-		t.Errorf("mutations = %d, want 2", n)
 	}
 }
 
@@ -170,10 +172,10 @@ func TestRecoveryClosesIncidentOnce(t *testing.T) {
 	}
 
 	events := store.OutboxEvents()
-	if len(events) != 3 {
-		t.Fatalf("events = %d, want 3 (2 failures + 1 recovery)", len(events))
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want 2 (1 failure on incident open + 1 recovery; repeat failure silent)", len(events))
 	}
-	rec := events[2]
+	rec := events[1]
 	if !strings.Contains(rec.Payload, "event=recovery") {
 		t.Fatalf("third event is not a recovery: %q", rec.Payload)
 	}
@@ -196,8 +198,8 @@ func TestRecoveryClosesIncidentOnce(t *testing.T) {
 	if err := svc.Observe(context.Background(), result("nginx", true, t4)); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(store.OutboxEvents()); n != 3 {
-		t.Errorf("events after second success = %d, want still 3", n)
+	if n := len(store.OutboxEvents()); n != 2 {
+		t.Errorf("events after second success = %d, want still 2", n)
 	}
 	if n := len(store.Mutations()); n != 3 {
 		t.Errorf("mutations after second success = %d, want still 3", n)
@@ -313,8 +315,11 @@ func openRealStore(t *testing.T, dir string, clock model.Clock) *storage.SQLiteS
 }
 
 // A storage failure inside the atomic write must roll the observation back too:
-// a duplicate event ID makes the second RecordObservationAndIncident fail, and
-// no partial state may remain.
+// a duplicate event ID makes RecordObservationAndIncident fail, and no partial
+// state may remain. The duplicate is produced by re-opening an incident with a
+// failure whose completion instant matches the first failure's: failure at t0,
+// recovery at t0, then failure at t0 again -> same evt-failure ID -> the
+// UNIQUE(event_id) constraint fails the whole transaction.
 func TestAtomicRollbackOnStoreFailure(t *testing.T) {
 	dir := t.TempDir()
 	clk := newTestClock()
@@ -322,14 +327,16 @@ func TestAtomicRollbackOnStoreFailure(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	svc := newService(t, store, clk)
-	r := result("nginx", false, t0)
-	if err := svc.Observe(context.Background(), r); err != nil {
+	if err := svc.Observe(context.Background(), result("nginx", false, t0)); err != nil {
 		t.Fatalf("first Observe: %v", err)
 	}
+	if err := svc.Observe(context.Background(), result("nginx", true, t0)); err != nil {
+		t.Fatalf("recovery Observe: %v", err)
+	}
 
-	// Same check, same completion instant -> same generated event ID -> the
-	// UNIQUE(event_id) constraint fails the whole transaction.
-	if err := svc.Observe(context.Background(), r); err == nil {
+	// Incident is closed now, so this failure opens a new incident and enqueues
+	// evt-failure-nginx-<t0> again -> duplicate event ID -> rollback.
+	if err := svc.Observe(context.Background(), result("nginx", false, t0)); err == nil {
 		t.Fatal("duplicate event ID accepted; want storage error")
 	}
 
@@ -337,15 +344,15 @@ func TestAtomicRollbackOnStoreFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.RecordsCount != 1 {
-		t.Errorf("observations after rollback = %d, want 1 (atomic rollback)", st.RecordsCount)
+	if st.RecordsCount != 2 {
+		t.Errorf("observations after rollback = %d, want 2 (atomic rollback)", st.RecordsCount)
 	}
 	pending, err := store.Pending(context.Background(), clk.Now(), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 {
-		t.Errorf("pending events after rollback = %d, want 1", len(pending))
+	if len(pending) != 2 {
+		t.Errorf("pending events after rollback = %d, want 2 (failure + recovery)", len(pending))
 	}
 }
 

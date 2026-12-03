@@ -148,6 +148,12 @@ journalctl -u vshm -f                 # logs (sole destination, bounded/sanitize
 /usr/bin/vshm test-matrix             # explicit encrypted test send — only after approval
 ```
 
+Matrix notifications are sent once per incident: one failure message when an
+incident opens, no messages for repeated failures while it stays open (the
+observations and last-failure time are still recorded and visible via
+`vshm status` and the daily report), and one recovery message when the check
+succeeds again.
+
 ### Manual run as a non-service user (non-root)
 
 The deployed agent runs as `vshm:vshm` and uses `/var/lib/vshm` (owned

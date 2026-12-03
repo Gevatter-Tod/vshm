@@ -87,11 +87,12 @@ func openStore(t *testing.T, ctx context.Context, stateDir string) *storage.SQLi
 	return store
 }
 
-// TestRunOnceEndToEnd runs `vshm once` against a local fake HTTP target and
-// verifies the full pipeline: observations recorded, one distinct failure
-// event per failed observation, incident opened on first failure, and one
-// recovery event closing the incident on the next success — all persisted in
-// temporary SQLite.
+// TestRunOnceEndToEnd runs `vshm once` repeatedly against a local fake HTTP
+// target and verifies the full pipeline: observations recorded, one failure
+// event when the incident opens (repeat failures while open enqueue nothing),
+// one recovery event closing the incident on the next success, and a new
+// failure after recovery opening a new incident with one more event — all
+// persisted in temporary SQLite.
 func TestRunOnceEndToEnd(t *testing.T) {
 	var failStatus atomic.Int32
 	failStatus.Store(http.StatusInternalServerError)
@@ -144,7 +145,6 @@ func TestRunOnceEndToEnd(t *testing.T) {
 		t.Fatalf("RunOnce (recovery): %v", err)
 	}
 	store = openStore(t, ctx, stateDir)
-	defer store.Close()
 	status, err = store.Status(ctx, time.Now())
 	if err != nil {
 		t.Fatalf("status: %v", err)
@@ -163,6 +163,59 @@ func TestRunOnceEndToEnd(t *testing.T) {
 		if inc.ResolvedAt == nil {
 			t.Fatalf("want incident closed after recovery, got %+v", inc)
 		}
+	}
+	store.Close()
+
+	// Third pass with the target failing again: a new incident opens -> one
+	// new failure event.
+	failStatus.Store(http.StatusInternalServerError)
+	if err := cli.RunOnce(ctx, cfgPath, stateDir, blockedOpt()); err != nil {
+		t.Fatalf("RunOnce (new failure): %v", err)
+	}
+	store = openStore(t, ctx, stateDir)
+	status, err = store.Status(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.RecordsCount != 6 {
+		t.Fatalf("want 6 observations recorded, got %d", status.RecordsCount)
+	}
+	if got := status.OutboxCounts[model.StatePending]; got != 3 {
+		t.Fatalf("want 3 pending events (failure + recovery + new failure), got %d", got)
+	}
+	snap, err = store.Snapshot(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if len(snap.Incidents) != 1 || snap.Incidents[0].CheckID != "fail-http" || snap.Incidents[0].ResolvedAt != nil {
+		t.Fatalf("want one open incident for fail-http again, got %+v", snap.Incidents)
+	}
+	store.Close()
+
+	// Fourth pass, target still failing: the incident is already open, so no
+	// new event is enqueued — one Matrix message per incident, not per
+	// observation — but the observation and last-failure update persist.
+	if err := cli.RunOnce(ctx, cfgPath, stateDir, blockedOpt()); err != nil {
+		t.Fatalf("RunOnce (repeat failure): %v", err)
+	}
+	store = openStore(t, ctx, stateDir)
+	defer store.Close()
+	status, err = store.Status(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if status.RecordsCount != 8 {
+		t.Fatalf("want 8 observations recorded, got %d", status.RecordsCount)
+	}
+	if got := status.OutboxCounts[model.StatePending]; got != 3 {
+		t.Fatalf("want still 3 pending events (repeat failure must not notify), got %d", got)
+	}
+	snap, err = store.Snapshot(ctx, time.Now())
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if len(snap.Incidents) != 1 || snap.Incidents[0].ResolvedAt != nil {
+		t.Fatalf("want the incident still open after repeat failure, got %+v", snap.Incidents)
 	}
 }
 

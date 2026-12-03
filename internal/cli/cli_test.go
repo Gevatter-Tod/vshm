@@ -174,6 +174,38 @@ func TestRunOnceFailClosedTransportKeepsEventPending(t *testing.T) {
 	}
 }
 
+// TestRunOnceRepeatFailureSendsOnlyOnce: with the failing check still failing
+// on a second `vshm once` pass, the incident is already open, so no second
+// failure message is sent — one Matrix message per incident, not per
+// observation.
+func TestRunOnceRepeatFailureSendsOnlyOnce(t *testing.T) {
+	srv := newTestServer(t)
+	dir := t.TempDir()
+	cfgPath := writeTestConfig(t, dir, srv.URL+"/ok", srv.URL+"/fail")
+	stateDir := filepath.Join(dir, "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := &recordingTransport{outcome: model.DeliverySuccess}
+
+	for pass := 1; pass <= 2; pass++ {
+		if err := RunOnce(context.Background(), cfgPath, stateDir, fakeFactory(rec)); err != nil {
+			t.Fatalf("RunOnce pass %d: %v", pass, err)
+		}
+	}
+	if rec.count() != 1 {
+		t.Fatalf("want exactly 1 message sent across 2 failing passes (one per incident), got %d (%v)", rec.count(), rec.kinds())
+	}
+	st := statusOf(t, context.Background(), stateDir)
+	if st.RecordsCount != 4 {
+		t.Fatalf("want 4 observations recorded (both passes), got %d", st.RecordsCount)
+	}
+	if st.OutboxCounts[model.StateDelivered] != 1 || st.OutboxCounts[model.StatePending] != 0 {
+		t.Fatalf("want delivered=1 pending=0, got %v", st.OutboxCounts)
+	}
+}
+
 // TestRunAgentSendsStartupReportAfterFirstPass: `vshm run` executes all checks
 // right away and, once that startup pass is done, sends the current-date report
 // via the transport; afterwards it keeps running on the configured schedule.

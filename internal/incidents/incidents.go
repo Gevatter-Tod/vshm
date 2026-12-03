@@ -4,11 +4,13 @@
 // per-check incident state transition and the corresponding outbox event(s)
 // through model.Store.RecordObservationAndIncident.
 //
-// Transition semantics (spec §5, fixed — no thresholds, no flap suppression):
-//   - every failed observation enqueues exactly one distinct, uniquely
-//     identified failure event, whether or not the incident is already open;
-//   - the first failure opens the incident; repeat failures only update the
-//     last-failure time/reason (the store keeps the original "since");
+// Transition semantics (spec §5 — one Matrix notification per incident, not
+// per observation):
+//   - the first failed observation opens the incident and enqueues exactly
+//     one, uniquely identified failure event;
+//   - repeat failures while the incident is open enqueue no event; they are
+//     still persisted transactionally and only update the last-failure
+//     time/reason (the store keeps the original "since");
 //   - the first success after one or more failures closes the incident and
 //     enqueues exactly one recovery event that carries the incident start time;
 //   - a success without an open incident is recorded silently (no event, no
@@ -136,8 +138,10 @@ func (s *Service) Observe(ctx context.Context, r model.CheckResult) error {
 		return s.store.RecordObservationAndIncident(ctx, r, mutation, []model.OutboxEvent{ev})
 	}
 
-	// Failure: always exactly one distinct failure event; the first failure
-	// opens the incident, repeats only update last-failure time/reason.
+	// Failure: only the first failure (no incident open) enqueues the one
+	// failure event; repeat failures while the incident is open persist the
+	// observation and last-failure update with no event — one Matrix message
+	// per incident, not per observation.
 	mutation := model.IncidentMutation{
 		HostName:    s.host,
 		CheckID:     r.CheckID,
@@ -146,12 +150,13 @@ func (s *Service) Observe(ctx context.Context, r model.CheckResult) error {
 		ReasonCode:  r.ReasonCode,
 		Reason:      r.Reason,
 	}
-	ev := s.event(KindFailure, r, time.Time{})
 	if open == nil {
 		s.log.Printf("incidents: opened incident host=%s check=%s reason_code=%s",
 			sanitizeToken(s.host), sanitizeToken(r.CheckID), sanitizeToken(r.ReasonCode))
+		ev := s.event(KindFailure, r, time.Time{})
+		return s.store.RecordObservationAndIncident(ctx, r, mutation, []model.OutboxEvent{ev})
 	}
-	return s.store.RecordObservationAndIncident(ctx, r, mutation, []model.OutboxEvent{ev})
+	return s.store.RecordObservationAndIncident(ctx, r, mutation, nil)
 }
 
 // openIncident returns the currently open incident for checkID, or nil.
