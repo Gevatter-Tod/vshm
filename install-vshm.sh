@@ -9,10 +9,16 @@
 # installed and configured for the vshm service user.
 #
 # Local adaptations (installed as drop-in / sysctl, survive unit upgrades):
-#   - ProtectHome=tmpfs + BindPaths=$VSHM_HOME so the service can read/write the
-#     matrix-commander-rs credentials and crypto store in the vshm home directory
-#   - net.ipv4.ping_group_range limited to the vshm group, so ping works without
-#     cap_net_raw (which NoNewPrivileges=true blocks)
+#   - ProtectHome=tmpfs + BindPaths=$VSHM_HOME + ReadWritePaths=$VSHM_HOME so the
+#     service can read/write the matrix-commander-rs credentials and crypto store
+#     in the vshm home directory (the unit's ProtectSystem=strict keeps the rest
+#     of the filesystem read-only)
+#   - net.ipv4.ping_group_range adjusted to also cover the vshm group, so ping
+#     works without cap_net_raw (which NoNewPrivileges=true blocks); the existing
+#     range is never narrowed, and in the kernel's default "nobody may ping"
+#     state (1 0) exactly the vshm group is granted; applied before anything is
+#     installed; in restricted environments where the sysctl is read-only, set
+#     VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue with a warning instead of aborting
 #   - vshm itself is never executed as root (avoids root-owned state files)
 #
 # Usage: sudo ./install-vshm.sh
@@ -20,6 +26,8 @@
 #   VSHM_SHA256=<hex>   expected SHA256 of the vshm binary (verified if set)
 #   MCR_URL=<url>       explicit matrix-commander-rs download URL (binary or .tar.gz)
 #   MCR_SHA256=<hex>    expected SHA256 of the matrix-commander-rs download
+#   VSHM_ALLOW_PING_RANGE_FAILURE=1   continue with a warning if
+#                                     net.ipv4.ping_group_range cannot be applied
 set -euo pipefail
 
 REPO="Gevatter-Tod/vshm"
@@ -53,11 +61,16 @@ check_sha() {  # file expected-hash label
 }
 
 [ "$(id -u)" -eq 0 ] || die "run as root: sudo $0"
-[ "$(uname -m)" = "x86_64" ] || die "vshm is Linux amd64 only (got $(uname -m))"
+# Intentional lock: only linux/amd64 release assets are published. The failure
+# message says how to proceed on other architectures instead of just aborting.
+[ "$(uname -m)" = "x86_64" ] || die "vshm release assets are published for linux/amd64 only (got $(uname -m)) — on other architectures build from source (make build) and install manually"
 command -v systemctl >/dev/null || die "systemd is required"
 command -v curl >/dev/null || die "curl is required"
 SYS_VER="$(systemctl --version | head -n1 | sed -n 's/systemd \([0-9]*\).*/\1/p' || true)"
-[ -n "$SYS_VER" ] && [ "$SYS_VER" -ge 247 ] || die "systemd >= 247 required (found ${SYS_VER:-unknown})"
+# Intentional lock: the shipped unit relies on hardening directives that require
+# systemd >= 247 and must fail to load (not silently drop protections) on older
+# systemd, so the install refuses to continue there.
+[ -n "$SYS_VER" ] && [ "$SYS_VER" -ge 247 ] || die "systemd >= 247 is required (found ${SYS_VER:-unknown}): the shipped unit uses hardening directives that only work since v247 — upgrade systemd, or install a manually adapted unit"
 
 TMP="$(mktemp -d)"
 SERVICE_STOPPED=0
@@ -80,7 +93,9 @@ fetch "https://github.com/$REPO/releases/download/$TAG/$ASSET" -o "$BIN" \
     || die "could not download asset '$ASSET' from release $TAG"
 is_elf "$BIN" || die "downloaded file is not an ELF binary"
 if command -v readelf >/dev/null 2>&1; then
-    readelf -h "$BIN" | grep -q "Advanced Micro Devices X86-64" || die "release binary is not x86-64"
+    # Match any readelf wording of the x86-64 machine type (e.g. "Advanced Micro
+    # Devices X86-64"), not one exact vendor string.
+    readelf -h "$BIN" | grep -Eqi 'x86-64' || die "release binary is not x86-64 (readelf -h does not report an x86-64 machine)"
 fi
 check_sha "$BIN" "${VSHM_SHA256:-}" "vshm $TAG"
 chmod 0755 "$BIN"
@@ -89,6 +104,26 @@ chmod 0755 "$BIN"
 RAW="https://raw.githubusercontent.com/$REPO/$TAG"
 fetch "$RAW/packaging/vshm.service" -o "$TMP/vshm.service" || die "could not fetch packaging/vshm.service (ref $TAG)"
 fetch "$RAW/config/example.toml"    -o "$TMP/example.toml" || die "could not fetch config/example.toml (ref $TAG)"
+
+# --- 2b. Verify the unit on the temporary copy, before anything is installed ---
+# A unit that fails verification must never reach /usr/lib/systemd or stop an
+# already-running service, so this runs before any file is written and before
+# the upgrade path stops vshm. verify must exit 0; the only tolerated failure is
+# on fresh installs, where its complaint that ExecStart is not executable (the
+# binary is not installed yet) is filtered out. Anything else aborts the install.
+if command -v systemd-analyze >/dev/null 2>&1; then
+    VERIFY_OUT="$(systemd-analyze verify "$TMP/vshm.service" 2>&1)" && VERIFY_RC=0 || VERIFY_RC=$?
+    if [ ! -x "$BIN_DST" ]; then
+        # Fresh install: filter verify's "not executable" note about ExecStart
+        # (whitespace-tolerant; verify the wording against systemd 247 too).
+        VERIFY_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -vE "Command +${BIN_DST} +is not executable" || true)"
+    fi
+    if [ "$VERIFY_RC" -ne 0 ] && [ -n "$VERIFY_OUT" ]; then
+        printf '%s\n' "$VERIFY_OUT" >&2
+        die "systemd-analyze verify reported problems for the unit from $TAG (see above) — not installing it; fix the unit upstream and re-run"
+    fi
+    log "systemd-analyze verify passed for the unit from $TAG"
+fi
 
 # --- 3. Service account and protected paths (idempotent) ---
 if ! getent passwd vshm >/dev/null 2>&1; then
@@ -100,13 +135,71 @@ VSHM_HOME="$(getent passwd vshm | cut -d: -f6)"
 if [ ! -d "$VSHM_HOME" ]; then
     case "$VSHM_HOME" in
         /home/?*|/var/lib/?*) install -d -o vshm -g vshm -m 0700 "$VSHM_HOME" ;;
-        *) die "existing user 'vshm' has unexpected home '$VSHM_HOME' — refusing to create it" ;;
+        *) die "existing user 'vshm' has home '$VSHM_HOME', which does not exist and lies outside /home and /var/lib — create it manually (install -d -o vshm -g vshm -m 0700 '$VSHM_HOME') or set another home (usermod -d /home/vshm vshm), then re-run" ;;
     esac
 elif [ "$(stat -c %U "$VSHM_HOME")" != "vshm" ]; then
-    die "home '$VSHM_HOME' of existing user 'vshm' is not owned by vshm — refusing to touch it"
+    # Intentional refusal: this script runs as root and must not take ownership
+    # of whatever directory the vshm home happens to point at (/root, a shared
+    # folder, ...). The admin fixes the ownership explicitly.
+    die "home '$VSHM_HOME' of user 'vshm' is owned by $(stat -c %U "$VSHM_HOME"), not vshm — refusing to touch it; fix it manually (chown vshm:vshm '$VSHM_HOME') or point the home elsewhere (usermod -d /home/vshm vshm), then re-run"
 fi
 VSHM_GID="$(getent group vshm | cut -d: -f3)"
 [ -n "$VSHM_GID" ] || die "group 'vshm' not found"
+
+# --- 3b. Unprivileged ping: make net.ipv4.ping_group_range cover the vshm group —
+#         before anything is installed and before the service is stopped ---
+# NoNewPrivileges=true makes ping's file capability (cap_net_raw) ineffective and
+# the sandbox is deliberately never weakened, so an unprivileged ICMP echo socket
+# via net.ipv4.ping_group_range is the only way ping checks can pass under
+# systemd. Rules:
+#   - if the current range already covers the vshm group, leave it untouched;
+#   - if the current range is empty (kernel default "1 0": nobody may ping),
+#     grant exactly the vshm group — not every group from 1 up to it;
+#   - otherwise extend the range to cover the vshm group, never narrow it, and
+#     warn that the contiguous range also grants the groups in between.
+PGR_OK=0
+PGR_CUR="$(sysctl -n net.ipv4.ping_group_range 2>/dev/null || true)"
+if [ -n "$PGR_CUR" ]; then
+    read -r PGR_MIN PGR_MAX <<< "$PGR_CUR"
+else
+    PGR_MIN=1
+    PGR_MAX=0
+fi
+if [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; then
+    NEW_MIN="$PGR_MIN"
+    NEW_MAX="$PGR_MAX"
+    PGR_OK=1
+    log "net.ipv4.ping_group_range already covers the vshm group $VSHM_GID (current: $PGR_MIN $PGR_MAX) — leaving it unchanged"
+elif [ "$PGR_MIN" -gt "$PGR_MAX" ]; then
+    NEW_MIN="$VSHM_GID"
+    NEW_MAX="$VSHM_GID"
+else
+    NEW_MIN=$(( PGR_MIN < VSHM_GID ? PGR_MIN : VSHM_GID ))
+    NEW_MAX=$(( PGR_MAX > VSHM_GID ? PGR_MAX : VSHM_GID ))
+    warn "extending net.ipv4.ping_group_range from $PGR_MIN $PGR_MAX to $NEW_MIN $NEW_MAX also grants unprivileged ping to every group in between, not just the vshm group $VSHM_GID"
+fi
+if [ "$PGR_OK" -eq 0 ]; then
+    if sysctl -q -w "net.ipv4.ping_group_range=$NEW_MIN $NEW_MAX" >/dev/null 2>&1; then
+        read -r PGR_MIN PGR_MAX <<< "$(sysctl -n net.ipv4.ping_group_range)"
+        if [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; then
+            PGR_OK=1
+            log "set net.ipv4.ping_group_range = $NEW_MIN $NEW_MAX so it covers the vshm group $VSHM_GID"
+        fi
+    fi
+fi
+if [ "$PGR_OK" -eq 1 ]; then
+    # Persist only after the runtime value is confirmed, so a failed apply never
+    # leaves a file that would take effect at the next reboot.
+    printf '# Managed by install-vshm.sh — allow unprivileged ping; existing range preserved, extended to cover group vshm\nnet.ipv4.ping_group_range = %s %s\n' \
+        "$NEW_MIN" "$NEW_MAX" > "$SYSCTL_DST"
+    chmod 0644 "$SYSCTL_DST"
+else
+    if [ "${VSHM_ALLOW_PING_RANGE_FAILURE:-0}" = "1" ]; then
+        warn "net.ipv4.ping_group_range does not cover the vshm group $VSHM_GID and could not be set to $NEW_MIN $NEW_MAX — ping checks will fail under systemd; continuing because VSHM_ALLOW_PING_RANGE_FAILURE=1"
+    else
+        die "could not set net.ipv4.ping_group_range to $NEW_MIN $NEW_MAX — without it covering group $VSHM_GID, ping checks fail under NoNewPrivileges=true; apply it manually (sysctl -w net.ipv4.ping_group_range=\"$NEW_MIN $NEW_MAX\") and re-run, or set VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue anyway (e.g. in containers where the sysctl is read-only)"
+    fi
+fi
 
 as_vshm() {
     if command -v runuser >/dev/null 2>&1; then
@@ -219,38 +312,28 @@ if [ -x "$BIN_DST" ]; then
     fi
 fi
 
-# --- 7. Install binary and unit ---
+# --- 7. Install binary and unit (unit already verified on the temp copy in 2b) ---
 install -m 0755 "$BIN" "$BIN_DST"
 install -m 0644 "$TMP/vshm.service" "$UNIT_DST"
 
-# --- 7b. Local overrides: Matrix credentials in home, unprivileged ping ---
-# The upstream unit sets ProtectHome=true, which hides $VSHM_HOME (and with it the
-# matrix-commander-rs credentials/crypto store). Expose only the vshm home,
-# writable, and keep the rest of /home hidden.
+# --- 7b. Local override: Matrix credentials in home ---
+# The upstream unit sets ProtectHome=true (hides $VSHM_HOME) and
+# ProtectSystem=strict (whole filesystem read-only). Expose only the vshm home
+# and make exactly that path writable, so matrix-commander-rs can read/write
+# its credentials and crypto store under
+# $VSHM_HOME/.local/share/matrix-commander-rs; everything else stays
+# hidden/read-only.
 install -d -m 0755 "$DROPIN_DIR"
 cat > "$DROPIN_DST" <<EOF
 # Managed by install-vshm.sh — overwritten on every run.
 [Service]
 ProtectHome=tmpfs
 BindPaths=$VSHM_HOME
+ReadWritePaths=$VSHM_HOME
 EOF
 chmod 0644 "$DROPIN_DST"
-log "installed drop-in $DROPIN_DST (ProtectHome=tmpfs, BindPaths=$VSHM_HOME)"
+log "installed drop-in $DROPIN_DST (ProtectHome=tmpfs, BindPaths=$VSHM_HOME, ReadWritePaths=$VSHM_HOME)"
 
-# NoNewPrivileges=true makes ping's file capability (cap_net_raw) ineffective.
-# Allow unprivileged ICMP echo sockets for the vshm group instead.
-printf '# Managed by install-vshm.sh — allow unprivileged ping for group vshm\nnet.ipv4.ping_group_range = %s %s\n' \
-    "$VSHM_GID" "$VSHM_GID" > "$SYSCTL_DST"
-chmod 0644 "$SYSCTL_DST"
-if sysctl -q -p "$SYSCTL_DST" >/dev/null; then
-    log "set net.ipv4.ping_group_range = $VSHM_GID $VSHM_GID ($SYSCTL_DST)"
-else
-    warn "could not apply $SYSCTL_DST — ping checks will fail under systemd"
-fi
-
-if command -v systemd-analyze >/dev/null 2>&1; then
-    systemd-analyze verify "$UNIT_DST" || warn "systemd-analyze verify reported issues (see above; continuing)"
-fi
 systemctl daemon-reload
 log "installed $BIN_DST and $UNIT_DST ($TAG)"
 

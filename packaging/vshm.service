@@ -29,6 +29,9 @@ RestrictSUIDSGID=true
 # AF_UNIX keeps the read-only systemd system-bus socket reachable (the
 # filesystem stays read-only under ProtectSystem=strict, so bus access cannot
 # modify anything); AF_INET/AF_INET6 permit the outbound Matrix delivery.
+# No AF_NETLINK: vshm opens no netlink sockets (verified in code — the ping
+# check execs the system ping binary, which uses an unprivileged ICMP datagram
+# socket on AF_INET), so the sandbox is not loosened for it.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 # Journal is the sole logging destination; logs are bounded/sanitized and rely
