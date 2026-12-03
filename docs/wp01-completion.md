@@ -43,20 +43,28 @@ WP-01 implementation is complete. The configuration package provides TOML schema
 
 ### Check-Specific Fields
 
+Each target key also has a plural list form, mutually exclusive with the singular
+key: `targets` (systemd), `urls` (http/webdav), `hosts` (ping/mysql). At load time
+each list entry expands into its own check with a derived `check_id` of the form
+`<check_id>-<hash>` (first 8 hex chars of the SHA-256 of the target), so IDs stay
+stable when other entries are reordered or removed. A plural list must be non-empty
+and duplicate-free; with a plural key `check_id` may be at most 55 chars so the
+derived ID stays within the 64-char limit. See `config/example.toml`.
+
 #### systemd
-- `target` - Systemd unit to monitor
+- `target` - Systemd unit to monitor (plural alternative: `targets`)
 
 #### http
-- `url` - HTTP endpoint URL
+- `url` - HTTP endpoint URL (plural alternative: `urls`)
 - `expected_status` - Expected HTTP status (default: 200)
 - `contains` - Optional body substring to check
 - `credential_file` - Optional credential file path
 
 #### ping
-- `host` - Host to ping
+- `host` - Host to ping (plural alternative: `hosts`)
 
 #### mysql
-- `host` - MySQL host (required unless `socket` is set)
+- `host` - MySQL host (required unless `socket` is set; plural alternative: `hosts`, not combinable with `socket`)
 - `port` - MySQL port (default: 3306)
 - `socket` - Local Unix socket (absolute path; mutually exclusive with `host`/`port`/`tls_ca`, no network TLS)
 - `database` - Database to check (optional, explicit check overrides file database)
@@ -65,7 +73,7 @@ WP-01 implementation is complete. The configuration package provides TOML schema
 - `query` - Required; must be a single read-only SELECT (validated by `internal/sqlsafe`)
 
 #### webdav
-- `url` - WebDAV URL
+- `url` - WebDAV URL (plural alternative: `urls`)
 - `depth` - Required, must be 0 or 1
 - `credential_file` - Optional credential file path
 

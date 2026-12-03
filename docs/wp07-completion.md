@@ -34,9 +34,9 @@
   parentheses, forbidden write/lock keywords (`INTO`, `FOR`, `LOCK`, DML/DDL list)
   rejected outside string literals, max 4096 bytes. Errors never echo SQL text.
 - Wiring: `internal/config/config.go` validates the MySQL TOML keys
-  (`host`/`port` default 3306/`socket`/`database`/`credential_file`/`tls_ca`/`query`),
+  (`host`/`hosts`/`port` default 3306/`socket`/`database`/`credential_file`/`tls_ca`/`query`),
   requiring `tls_ca` for TCP and making `socket` mutually exclusive with
-  `host`/`port`/`tls_ca`; `internal/scheduler/entries.go` carries them in
+  `host`/`hosts`/`port`/`tls_ca`; `internal/scheduler/entries.go` carries them in
   `Spec.MySQL`; the adapter was already registered in `internal/cli/cli.go`.
 - Fixtures: `tests/fixtures/mysql/client.ini` (placeholder `[client]`), `ca.pem`
   (test CA). `config/example.toml` documents the `socket` key.
@@ -56,7 +56,10 @@
 - **TLS CA path constraints**: any readable path whose content parses as PEM with at
   least one certificate; hostname verification pinned to the configured `host`.
 - **Unix socket representation**: new TOML key `socket` (absolute path), mutually
-  exclusive with `host`/`port`/`tls_ca`; no network TLS on sockets.
+  exclusive with `host`/`hosts`/`port`/`tls_ca`; no network TLS on sockets.
+- **Plural targets (PR #12, landed after this WP)**: `hosts = [...]` may replace
+  `host`; each entry expands at load into its own check with a derived
+  `<check_id>-<hash8>` ID, and `hosts` cannot be combined with `socket`.
 
 ## Definition of Done evidence
 

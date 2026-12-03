@@ -80,7 +80,8 @@ Implemented HTTP(S) GET health-check adapter according to `wp05-check-http.md` s
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `check_id` | Yes | - | Unique check identifier |
-| `url` | Yes | - | HTTP/HTTPS endpoint URL |
+| `url` | Yes* | - | HTTP/HTTPS endpoint URL (*required unless `urls` is set) |
+| `urls` | No | - | Plural list of endpoint URLs; mutually exclusive with `url`, expands at load into one check per entry with a derived `<check_id>-<hash>` ID |
 | `timeout` | No | 10s | Request timeout |
 | `expected_status` | No | 200 | Expected HTTP status code |
 | `contains` | No | - | Literal string to check in response |
