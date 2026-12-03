@@ -1,12 +1,20 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// derivedIDForTest mirrors derivedCheckID so tests can pin the derived id format.
+func derivedIDForTest(base, target string) string {
+	sum := sha256.Sum256([]byte(target))
+	return base + "-" + hex.EncodeToString(sum[:])[:8]
+}
 
 const testConfigTOML = `
 [agent]
@@ -269,5 +277,236 @@ func TestLoadAcceptsExampleConfig(t *testing.T) {
 	}
 	if err := Validate(cfg); err != nil {
 		t.Fatalf("example.toml must validate: %v", err)
+	}
+}
+
+func TestLoadExpandsPluralTargets(t *testing.T) {
+	cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "http-multi"
+type = "http"
+urls = ["https://example.com/health", "https://example.org/health"]
+expected_status = 200
+
+[[checks]]
+check_id = "ping-multi"
+type = "ping"
+hosts = ["192.0.2.1", "192.0.2.2", "example.com"]
+
+[[checks]]
+check_id = "systemd-multi"
+type = "systemd"
+targets = ["caddy.service", "multi-user.target"]
+
+[[checks]]
+check_id = "dav-multi"
+type = "webdav"
+urls = ["https://dav.example.org/dav"]
+depth = 1
+
+[[checks]]
+check_id = "db-multi"
+type = "mysql"
+hosts = ["db1.example.org", "db2.example.org"]
+credential_file = "/etc/vshm/secrets/db.ini"
+tls_ca = "/etc/ssl/certs/ca-certificates.crt"
+query = "SELECT 1"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Checks) != 10 {
+		t.Fatalf("expected 10 expanded checks, got %d", len(cfg.Checks))
+	}
+	want := []struct {
+		base, typ, target string
+	}{
+		{"http-multi", "http", "https://example.com/health"},
+		{"http-multi", "http", "https://example.org/health"},
+		{"ping-multi", "ping", "192.0.2.1"},
+		{"ping-multi", "ping", "192.0.2.2"},
+		{"ping-multi", "ping", "example.com"},
+		{"systemd-multi", "systemd", "caddy.service"},
+		{"systemd-multi", "systemd", "multi-user.target"},
+		{"dav-multi", "webdav", "https://dav.example.org/dav"},
+		{"db-multi", "mysql", "db1.example.org"},
+		{"db-multi", "mysql", "db2.example.org"},
+	}
+	for i, w := range want {
+		c := cfg.Checks[i]
+		wantID := derivedIDForTest(w.base, w.target)
+		if c.CheckID != wantID || c.Type != w.typ {
+			t.Errorf("checks[%d]: expected id=%q type=%q, got id=%q type=%q", i, wantID, w.typ, c.CheckID, c.Type)
+		}
+		got := c.URL
+		if w.typ == "ping" || w.typ == "mysql" {
+			got = c.Host
+		}
+		if w.typ == "systemd" {
+			got = c.Target
+		}
+		if got != w.target {
+			t.Errorf("checks[%d] %q: singular target = %q, want %q", i, c.CheckID, got, w.target)
+		}
+		if len(c.URLs) != 0 || len(c.Hosts) != 0 || len(c.Targets) != 0 {
+			t.Errorf("checks[%d] %q: plural fields not cleared: %+v", i, c.CheckID, c)
+		}
+	}
+	if err := Validate(cfg); err != nil {
+		t.Errorf("expanded config rejected: %v", err)
+	}
+}
+
+func TestLoadPluralTargetIDsAreOrderStable(t *testing.T) {
+	load := func(urls string) map[string]string {
+		cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "web"
+type = "http"
+urls = [`+urls+`]
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make(map[string]string, len(cfg.Checks))
+		for _, c := range cfg.Checks {
+			ids[c.CheckID] = c.URL
+		}
+		return ids
+	}
+	a := load(`"https://a.example", "https://b.example", "https://c.example"`)
+	b := load(`"https://c.example", "https://a.example", "https://b.example"`)
+	c := load(`"https://a.example", "https://c.example"`)
+	if len(a) != 3 || len(b) != 3 || len(c) != 2 {
+		t.Fatalf("unexpected expansion sizes: %d %d %d", len(a), len(b), len(c))
+	}
+	for id, url := range a {
+		if b[id] != url {
+			t.Errorf("reordering changed id %q: url %q -> %q", id, url, b[id])
+		}
+	}
+	delete(a, derivedIDForTest("web", "https://b.example"))
+	for id, url := range a {
+		if c[id] != url {
+			t.Errorf("removing an entry changed id %q: url %q -> %q", id, url, c[id])
+		}
+	}
+}
+
+func TestLoadPluralTargetErrors(t *testing.T) {
+	base := `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "c"
+type = "%s"
+%s
+`
+	cases := []struct {
+		name    string
+		typ     string
+		body    string
+		wantErr string
+	}{
+		{"url and urls", "http", "url = \"https://a.example\"\nurls = [\"https://b.example\"]", "url and urls are mutually exclusive"},
+		{"host and hosts", "ping", "host = \"a\"\nhosts = [\"b\"]", "host and hosts are mutually exclusive"},
+		{"target and targets", "systemd", "target = \"a.service\"\ntargets = [\"b.service\"]", "target and targets are mutually exclusive"},
+		{"urls on ping", "ping", "host = \"a\"\nurls = [\"https://a.example\"]", "urls is only valid for http and webdav checks"},
+		{"hosts on http", "http", "url = \"https://a.example\"\nhosts = [\"b\"]", "hosts is only valid for ping and mysql checks"},
+		{"targets on ping", "ping", "host = \"a\"\ntargets = [\"b.service\"]", "targets is only valid for systemd checks"},
+		{"hosts with socket", "mysql", "hosts = [\"db1\", \"db2\"]\nsocket = \"/run/mysqld/mysqld.sock\"\ncredential_file = \"/etc/vshm/secrets/x.ini\"\nquery = \"SELECT 1\"", "hosts must not be set when socket is used"},
+		{"duplicate entry in urls", "http", "urls = [\"https://a.example\", \"https://a.example\"]", "duplicate entry \"https://a.example\" in urls"},
+		{"duplicate entry in hosts", "ping", "hosts = [\"a\", \"b\", \"a\"]", "duplicate entry \"a\" in hosts"},
+		{"empty urls", "http", "urls = []", "urls must not be empty"},
+		{"empty hosts", "ping", "hosts = []", "hosts must not be empty"},
+		{"empty targets", "systemd", "targets = []", "targets must not be empty"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeTempConfig(t, fmt.Sprintf(base, tc.typ, tc.body)))
+			if err == nil {
+				t.Fatalf("expected load error containing %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error %q does not contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadPluralTargetIDLengthLimit(t *testing.T) {
+	// A check_id of 56+ chars cannot carry the 9-char derived suffix within
+	// the 64-char id limit; 55 chars is exactly the maximum.
+	long := strings.Repeat("a", 56)
+	_, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "`+long+`"
+type = "http"
+urls = ["https://example.com"]
+`))
+	if err == nil {
+		t.Fatal("expected load error for over-long check_id with plural list")
+	}
+	if !strings.Contains(err.Error(), "too long for plural target lists") {
+		t.Errorf("unexpected error: %v", err)
+	}
+
+	maxOK := strings.Repeat("a", 55)
+	cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "`+maxOK+`"
+type = "http"
+urls = ["https://example.com"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Checks) != 1 || len(cfg.Checks[0].CheckID) != 64 {
+		t.Fatalf("expected one 64-char derived id, got %+v", cfg.Checks)
+	}
+	if err := Validate(cfg); err != nil {
+		t.Errorf("max-length derived id rejected: %v", err)
+	}
+}
+
+func TestValidateDetectsDerivedIDCollision(t *testing.T) {
+	target := "https://example.com"
+	derived := derivedIDForTest("web", target)
+	cfg, err := Load(writeTempConfig(t, `
+[agent]
+host_name = "test-host"
+
+[[checks]]
+check_id = "web"
+type = "http"
+urls = ["`+target+`"]
+
+[[checks]]
+check_id = "`+derived+`"
+type = "http"
+url = "https://example.org"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Validate(cfg)
+	if err == nil {
+		t.Fatal("expected duplicate check_id error")
+	}
+	if !strings.Contains(err.Error(), "duplicate check_id '"+derived+"'") {
+		t.Errorf("unexpected error: %v", err)
 	}
 }
