@@ -15,7 +15,9 @@
   # report_time: daily report time, HH:MM 24h format, server-local time (default: 09:00)
   report_time = "09:00"
   
-  # room_id: Matrix room ID for notifications
+  # room_id: Matrix room for notifications. A room ID (!room:server) or a room
+  # alias (#room:server) may be configured; an alias is resolved to the room ID
+  # via the homeserver at startup and the resolved room ID is persisted here.
   room_id = "!roomid:matrix.org"
 
 # [metrics] section (optional)

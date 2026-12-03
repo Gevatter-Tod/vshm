@@ -74,6 +74,12 @@ func main() {
 		if len(args) >= 3 {
 			stateDir = args[2]
 		}
+		// Detect a configured room alias (#...) at startup, resolve it via the
+		// homeserver and persist the resolved room ID in the config. Failure is
+		// non-fatal: delivery stays fail-closed, monitoring continues.
+		if _, err := cli.ResolveConfiguredRoom(ctx, configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "vshm: room alias resolution failed, delivery stays blocked: %v\n", err)
+		}
 		if err := cli.RunOnce(ctx, configPath, stateDir); err != nil {
 			fmt.Fprintf(os.Stderr, "once: %v\n", err)
 			os.Exit(1)
@@ -85,6 +91,10 @@ func main() {
 		}
 		if len(args) >= 3 {
 			stateDir = args[2]
+		}
+		// Same startup alias resolution as `once`; non-fatal on failure.
+		if _, err := cli.ResolveConfiguredRoom(ctx, configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "vshm: room alias resolution failed, delivery stays blocked: %v\n", err)
 		}
 		if err := cli.RunAgent(ctx, configPath, stateDir); err != nil {
 			fmt.Fprintf(os.Stderr, "run: %v\n", err)
@@ -101,6 +111,20 @@ func main() {
 		if len(args) >= 4 {
 			roomID = args[3]
 		}
+		// Resolve a room alias from the config (and persist the resolved room
+		// ID) or an alias passed explicitly before validating.
+		if _, err := cli.ResolveConfiguredRoom(ctx, configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "validate-matrix: %v\n", err)
+			os.Exit(1)
+		}
+		if roomID != "" {
+			resolved, err := cli.ResolveRoomArg(ctx, roomID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "validate-matrix: %v\n", err)
+				os.Exit(1)
+			}
+			roomID = resolved
+		}
 		if err := cli.ValidateMatrix(ctx, cliPath, configPath, roomID); err != nil {
 			fmt.Fprintf(os.Stderr, "validate-matrix: %v\n", err)
 			os.Exit(1)
@@ -115,6 +139,22 @@ func main() {
 		}
 		if len(args) >= 4 {
 			message = args[3]
+		}
+		// An alias configured in the config (used when no room argument is
+		// given) is resolved and persisted; an explicit alias argument is
+		// resolved for this send only.
+		if roomID == "" {
+			if _, err := cli.ResolveConfiguredRoom(ctx, ""); err != nil {
+				fmt.Fprintf(os.Stderr, "test-matrix: %v\n", err)
+				os.Exit(1)
+			}
+		} else {
+			resolved, err := cli.ResolveRoomArg(ctx, roomID)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "test-matrix: %v\n", err)
+				os.Exit(1)
+			}
+			roomID = resolved
 		}
 		if err := cli.TestMatrix(ctx, cliPath, roomID, message); err != nil {
 			fmt.Fprintf(os.Stderr, "test-matrix: %v\n", err)
