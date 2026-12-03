@@ -27,4 +27,8 @@ make release      # dist/vshm-linux-amd64 (C-free linux/amd64 artifact)
 make verify-unit  # systemd-analyze verify packaging/vshm.service
 ```
 
-## Build / test
+## Installation from release
+
+wget https://raw.githubusercontent.com/Gevatter-Tod/vshm/refs/heads/main/install-vshm.sh
+chmod 777 ./install-vshm.sh
+sudo ./install-vshm.sh
