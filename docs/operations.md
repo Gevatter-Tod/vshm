@@ -70,7 +70,8 @@ systemd the unit fails to load rather than silently dropping protections).
   the running agent currently opens storage with the package defaults
   (`pending_max_age` 24h, `max_pending` 1000) — configured values are not yet
   applied at runtime, and `min_available_bytes` is not enforced (the store never
-  probes free disk space). See `docs/wp02-completion.md` known limitations.
+  probes free disk space). Known limitation: the config's `[storage]` section is not yet mapped
+  onto `storage.Options`, so the agent runs with package defaults.
 
 ### Example
 

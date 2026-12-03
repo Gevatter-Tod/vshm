@@ -63,5 +63,5 @@ Use local calendar and explicit DST gap/fold resolution; storage snapshot is sho
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 report fields/NO RESULT/STALE/unavailable/DD.MM.YYYY local timestamps/emoticon status/DST gap-fold/one date/restart dedup/no catchup. Test fake clock and zones, gap/fold, clock movement, downtime, transactional rollback and eviction keeps date key.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run deterministic timezone tests; render preview from fixture SQLite/metrics, run `vshm run` across simulated due time and inspect fake outbox (no Matrix necessary).
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run deterministic timezone tests; render preview from fixture SQLite/metrics, run `vshm run` across simulated due time and inspect fake outbox (no Matrix necessary).

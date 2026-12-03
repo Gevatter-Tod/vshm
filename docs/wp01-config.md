@@ -51,5 +51,5 @@ Ask user to confirm exact secret readability rule implementation (e.g. permitted
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8: example TOML validates/matches schema; bad/unknown keys, duplicate IDs, ranges, paths and secret permissions fail clearly; exact dependency pins. Test defaults/overrides, empty checks, required `host_name`, no network, HTTP credential on HTTP rejected, MySQL database precedence, secure files. Invalid config leaves persisted monitoring state unchanged.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Build and run stage `config/example.toml` at `/etc/vshm/vshm.toml` in an isolated fixture root/environment and run `vshm validate-config` (no config override flag is specified); run negative fixtures for unknown key, duplicate ID and insecure secret; no external services.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Build and run stage `config/example.toml` at `/etc/vshm/vshm.toml` in an isolated fixture root/environment and run `vshm validate-config` (no config override flag is specified); run negative fixtures for unknown key, duplicate ID and insecure secret; no external services.

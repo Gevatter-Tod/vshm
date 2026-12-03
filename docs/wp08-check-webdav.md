@@ -49,5 +49,5 @@ Ask user to confirm response-body cap for WebDAV (spec gives HTTP body cap speci
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 malformed WebDAV XML/status handling, TLS and redaction. Test 207 valid multistatus, wrong root, malformed XML/HTML, no response/href, each response missing successful propstat, 2xx propstat, wrong HTTP status, depth 0/1 only, timeout, no modifying method, credentials only verified HTTPS.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run tests with local `httptest` server; exercise `vshm check <ID>` against fake local PROPFIND endpoint and inspect captured method/depth.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run tests with local `httptest` server; exercise `vshm check <ID>` against fake local PROPFIND endpoint and inspect captured method/depth.

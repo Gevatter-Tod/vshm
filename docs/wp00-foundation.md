@@ -120,5 +120,5 @@ The SQL schema, schema version/migration design, event reason vocabulary, key/se
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 CI acceptance: Go 1.27.3 build/test and Linux amd64 artifact, CGO_ENABLED=0 C-free check, exact TOML/MySQL/SQLite versions, example config parse; temporary SQLite, fake clock/adapters/transport. Verify atomicity, ordered sequence, migrations, retention and failure semantics in dependent integration tests.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run `go version`, `make test`, `make build`, inspect `file`/`ldd` or equivalent for C-free artifact, stage `config/example.toml` at the documented `/etc/vshm/vshm.toml` location and run `./vshm validate-config`; do not assume an undocumented config flag. Local CI only, no live services.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run `go version`, `make test`, `make build`, inspect `file`/`ldd` or equivalent for C-free artifact, stage `config/example.toml` at the documented `/etc/vshm/vshm.toml` location and run `./vshm validate-config`; do not assume an undocumented config flag. Local CI only, no live services.

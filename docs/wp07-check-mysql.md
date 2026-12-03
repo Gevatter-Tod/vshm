@@ -49,5 +49,5 @@ Do not claim parser proves read-only: enforce narrow single SELECT shape and req
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 SQL single-SELECT validation, TLS, query success/failure, secret/result redaction. Test exactly one SELECT, optional semicolon, reject DML/DDL/multiple statements/malformed ambiguity, zero rows fails, row values discarded, TLS verification/CA/hostname, socket, timeout, and fake driver/database without live credentials.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run mocked driver tests; optionally run `vshm check <ID>` against local disposable MySQL read-only user, never production DB. CI uses fake DB; no live dependency.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run mocked driver tests; optionally run `vshm check <ID>` against local disposable MySQL read-only user, never production DB. CI uses fake DB; no live dependency.

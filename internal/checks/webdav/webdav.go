@@ -8,8 +8,9 @@
 //     multistatus with at least one response containing an href, where every
 //     response has at least one propstat with a 2xx status.
 //   - TLS verification is mandatory (InsecureSkipVerify false, TLS >= 1.2).
-//     Redirect policy for WebDAV is "follow" (user decision on the WP-08 §7 open
-//     question, recorded in docs/wp08-completion.md); Go's client strips the
+//     Redirect policy for WebDAV is "follow" (user-confirmed WP-08 decision,
+//     documented in docs/vshm-spec.md §5; 307/308 preserve the PROPFIND method
+//     while 301/302/303 downgrade to GET, max 10 hops); Go's client strips the
 //     Authorization header on cross-host redirects.
 //   - Optional credentials come from an INI [basic] file and are only sent over
 //     verified HTTPS; Basic credentials are never sent over plain HTTP.

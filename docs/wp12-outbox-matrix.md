@@ -51,5 +51,5 @@ Matrix CLI behavior is wholly unspecified; **ASK THE USER before implementing an
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 matrix compatibility/unsupported or unverified E2EE/missing account-room-state blocks sends while monitoring continues; explicit test only test send; no plaintext; second agent refused; logs redacted. Retry/order/backoff/expiry/eviction/ambiguous/retention tested with fake transport. Release gate: target version/help/docs inspection, exact profile recorded, non-sending validate, approved encrypted test and verifiable evidence.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run fake-transport unit/integration tests without live account. Real host: first inspect documented version/help; run `vshm validate-matrix`; only with explicit user approval use `vshm test-matrix` in approved disposable room; record evidence. Never send during automated tests.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run fake-transport unit/integration tests without live account. Real host: first inspect documented version/help; run `vshm validate-matrix`; only with explicit user approval use `vshm test-matrix` in approved disposable room; record evidence. Never send during automated tests.

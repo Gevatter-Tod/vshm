@@ -49,5 +49,5 @@ No unexplained flap suppression: spec explicitly alerts every actual failed obse
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 every failed observation one event including repeats; no grouping/warnings/confirmation; recovery once; success without open incident silent; persistence across restart; messages sanitized/no secrets. Test transitions/atomic failure rollback, timestamps and repeated distinct events.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run unit tests with fake Store/Clock; run `vshm once` against scripted fake checker and inspect `vshm status` and fake transport event ledger; verify no sends for healthy observations.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run unit tests with fake Store/Clock; run `vshm once` against scripted fake checker and inspect `vshm status` and fake transport event ledger; verify no sends for healthy observations.

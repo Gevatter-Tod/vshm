@@ -49,5 +49,5 @@ Ask user about supported ping implementations/portable flags and what constitute
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 ping success/failure and sandbox; no live ping required in CI. Tests mock valid reply, no reply, absent executable, permission/unprivileged socket unavailable, timeout, bounded output, no capability assumption.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run mock-runner tests; if local host permits unprivileged ping, `vshm check <ID>` against loopback/local target; otherwise document failed/unavailable target but verify adapter returns failure, not skip.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run mock-runner tests; if local host permits unprivileged ping, `vshm check <ID>` against loopback/local target; otherwise document failed/unavailable target but verify adapter returns failure, not skip.

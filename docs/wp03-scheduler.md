@@ -49,5 +49,5 @@ Ask user only if adapter cleanup ownership or scheduler timer semantics need def
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8: default/per-check interval and timeout; prompt initial run, monotonic cadence, missed tick, four-worker limit/no overlap, one deadline over all work, exactly one timeout result, connection/process group cleanup within 2s, cleanup failure nonzero/no children, downtime no fabricated results.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run deterministic fake-clock/fake-check tests; run `vshm once` or short `vshm run` against local fake adapter; inspect logs and status. Use no public network.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run deterministic fake-clock/fake-check tests; run `vshm once` or short `vshm run` against local fake adapter; inspect logs and status. Use no public network.

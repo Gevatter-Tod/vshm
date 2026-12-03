@@ -49,5 +49,5 @@ Ask user about `statvfs` implementation in CGO-free Go and report formatting/uni
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 metrics definitions/units/unavailable values; report missing metric `UNAVAILABLE`, no metric alerts. Test exact formulas, mount unavailable, malformed/missing proc fields, units, snapshot time.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run tests against fixtures and local `/proc` plus root mount; execute `vshm status`/local report preview if wired; ensure absent fixture source reports UNAVAILABLE.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run tests against fixtures and local `/proc` plus root mount; execute `vshm status`/local report preview if wired; ensure absent fixture source reports UNAVAILABLE.

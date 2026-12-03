@@ -73,12 +73,20 @@ WP-00 → WP-01 and WP-02. Then WP-03 and WP-04–09 can proceed in parallel aga
 ## Adding a future check type
 A new check is registered by its stable `type` in the registry and validated into immutable, typed config; receives `CheckConfig` plus one absolute deadline context; implements the WP-00 `Check` signature; returns exactly one normalized observation with UTC start/completion, duration, success/failure and short sanitized reason; does only read-only target operations; propagates the same deadline through DNS/connect/I/O/query/process work; has no incident/outbox writes. Add its TOML keys/defaults/ranges and secret-file handling to config validation, register the adapter, add fake-based success/failure/deadline/redaction tests and required project-tree path, then wire CLI/scheduler. Ask user about any underspecified semantics before implementation.
 
+## Tracking work and documentation
+Implementations are tracked as GitHub issues, one issue per unit of work. The issue is the
+record of the work: scope, acceptance criteria, runtime-validation output, open questions and
+their answers, and known limitations. Documentation of new features lives in the respective
+GitHub issue; `docs/` holds only the living documents (`overview.md`, `vshm-spec.md`,
+`architecture.md`, `operations.md`, `matrix-cli-validation.md`).
+
 ## Common Definition of Done
 1. All files listed in the package's "files to create/touch" exist in the required tree; no out-of-scope changes without noting it.
 2. `go build ./...` and `go vet ./...` pass; `make lint` (if defined) passes.
 3. Unit tests for the package exist and `go test ./...` passes for the whole repo.
-4. Runtime validation: the binary is built and actually run — at minimum `vshm validate-config` with a sample config, and for runnable packages a short `vshm once`/`vshm run` exercise against a fake/local target — with output recorded in the completion report.
-5. Acceptance criteria are each ticked off with evidence.
-6. Open questions in the package doc were asked and answered by the user; chosen answers are documented in code/README.
+4. Runtime validation: the binary is built and actually run — at minimum `vshm validate-config` with a sample config, and for runnable packages a short `vshm once`/`vshm run` exercise against a fake/local target — with output recorded in the tracking GitHub issue.
+5. Acceptance criteria are each ticked off with evidence in the tracking GitHub issue.
+6. Open questions in the package doc were asked and answered by the user; chosen answers are documented in code/README and linked from the tracking GitHub issue.
 7. Public interfaces from WP-00 are unchanged; if a change is unavoidable, report it as a separate request.
-8. A short completion report: what was built, how tested, known limitations.
+8. The tracking GitHub issue is closed with a short completion summary: what was built, how tested, known limitations. No per-workpackage completion-report files are added under `docs/`.
+9. The respective `docs/*.md` files are updated so the documentation always reflects the actual implemented code — no stale claims about behavior, config keys, or known limitations.

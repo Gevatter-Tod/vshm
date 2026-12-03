@@ -48,5 +48,5 @@ Use standard-library HTTP client with redirect rejection and context from schedu
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 HTTP success/failure, TLS verification, redirect rejection, body cap, redaction. Test exact/default status, literal contains, body over cap, malformed/network/TLS failure, redirect failure, timeout, HTTP-basic plain HTTP rejection and no secret leaks. Self-signed certificate acceptance (success with warning), hostname mismatch warning, TLS verification flag.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run tests against `httptest` local HTTPS server with test CA and local HTTP; run `vshm check <ID>` against local fake target; record that TLS verification remains on.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run tests against `httptest` local HTTPS server with test CA and local HTTP; run `vshm check <ID>` against local fake target; record that TLS verification remains on.

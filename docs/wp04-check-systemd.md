@@ -49,5 +49,5 @@ Encapsulate query backend for tests; distinguish target inactive from inability 
 ## 8 Acceptance tests (from spec §8 where applicable, plus package-specific)
 §8 check success/failure; systemd integration non-root and target not remediated; sanitized output/logs. Fake backend tests active success, non-active, query failure, deadline and prove no modifying calls.
 
-## 9 Definition of done (reference the common DoD in overview.md plus package-specific runtime validation steps)
-Complete all eight items in the common Definition of Done in `overview.md`, including evidence and completion report. Package runtime validation: Run unit tests with fake bus/process; local integration `vshm check <ID>` against a disposable/local systemd unit if available (no state change), capture result; otherwise record fake-backend runtime.
+## 9 Definition of done
+The common Definition of Done in `overview.md` applies in full. Package-specific runtime validation: Run unit tests with fake bus/process; local integration `vshm check <ID>` against a disposable/local systemd unit if available (no state change), capture result; otherwise record fake-backend runtime.
