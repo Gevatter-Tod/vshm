@@ -9,7 +9,7 @@ mandatory). No coordinator, UI, API, remediation, or alternate transport.
 
 ## Status
 
-V 0.0.1: All base functions have been implemented.
+V 0.1: All base functions have been implemented.
 
 ## Toolchain (fixed)
 
