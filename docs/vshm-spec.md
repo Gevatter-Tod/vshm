@@ -62,6 +62,12 @@ check_id = "gateway-ping"
 type = "ping"
 host = "192.0.2.1"
 
+# plural alternative: one check per list entry, mutually exclusive with host
+[[checks]]
+check_id = "gateways"
+type = "ping"
+hosts = ["192.0.2.1", "198.51.100.7"]
+
 [[checks]]
 check_id = "db-readiness"
 type = "mysql"
@@ -79,7 +85,7 @@ url = "https://dav.example.org/shared/"
 depth = 1
 ```
 
-`interval` and `timeout` may be set on each check; absent values inherit the agent defaults. HTTP `contains` is optional. MySQL `port` defaults to `3306`; for MySQL checks `credential_file` and a single read-only `query` are **required**, and TLS CA is required for TCP connections (a local Unix `socket` is the TLS-free alternative, mutually exclusive with `host`/`port`/`tls_ca`). WebDAV depth is required and accepts only `0` or `1`. `room_id` is the configured shared room identifier. The Matrix account/session is supplied by the existing `matrix-commander-rs` installation and its per-host state; vshm does not provision accounts or copy crypto identity between servers. No timezone key exists. Storage policy keys are `pending_max_age` and `min_available_bytes` as defined above; they may be omitted for the defaults.
+`interval` and `timeout` may be set on each check; absent values inherit the agent defaults. Each target key also has a plural list form — `urls` (http/webdav), `hosts` (ping/mysql), `targets` (systemd) — mutually exclusive with the singular key. At load time each list entry expands into its own check with a derived ID `<check_id>-<hash>`, where `<hash>` is the first 8 hex chars of the SHA-256 of the target; the ID depends only on the target, so reordering or removing other entries keeps IDs stable. A plural list must be non-empty and free of duplicate entries, and `check_id` may then be at most 55 chars so the derived ID stays within the 64-char limit. HTTP `contains` is optional. MySQL `port` defaults to `3306`; for MySQL checks `credential_file` and a single read-only `query` are **required**, and TLS CA is required for TCP connections (a local Unix `socket` is the TLS-free alternative, mutually exclusive with `host`/`port`/`tls_ca`). WebDAV depth is required and accepts only `0` or `1`. `room_id` is the configured shared room identifier. The Matrix account/session is supplied by the existing `matrix-commander-rs` installation and its per-host state; vshm does not provision accounts or copy crypto identity between servers. No timezone key exists. Storage policy keys are `pending_max_age` and `min_available_bytes` as defined above; they may be omitted for the defaults.
 
 ## 4. Check and metric semantics
 

@@ -96,6 +96,13 @@ Check types: `systemd` (`target`), `http` (`url`, `expected_status`, `contains`,
 `socket`, `database`, `credential_file`, single read-only `query`),
 `webdav` (`url` https, `depth` 0|1, `credential_file`).
 
+Each target key also has a plural list form — `urls` (http/webdav), `hosts`
+(ping/mysql), `targets` (systemd) — mutually exclusive with the singular key.
+Each list entry expands at load time into its own check with a derived
+`check_id` of the form `<check_id>-<hash>` (first 8 hex chars of the SHA-256
+of the target, e.g. `gateways-1a2b3c4d`). See `config/example.toml` for a
+full example.
+
 ## Secrets
 
 ```bash
