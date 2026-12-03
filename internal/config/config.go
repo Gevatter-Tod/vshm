@@ -10,11 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"github.com/Gevatter-Tod/vshm/internal/sqlsafe"
 )
 
@@ -94,43 +92,27 @@ func ValidCheckTypes() []CheckType {
 
 // Config is the main configuration structure.
 type Config struct {
-	Agent       AgentConfig     `toml:"agent"`
-	Metrics     MetricsConfig   `toml:"metrics"`
-	Storage     StorageConfig   `toml:"storage"`
-	Checks      []CheckConfig   `toml:"checks"`
+	Agent   AgentConfig   `toml:"agent"`
+	Metrics MetricsConfig `toml:"metrics"`
+	Storage StorageConfig `toml:"storage"`
+	Checks  []CheckConfig `toml:"checks"`
 }
 
-// Load loads configuration from a file with strict unknown-key detection.
+// Load loads configuration from a file with strict unknown-key detection and
+// expands plural target lists (urls/hosts/targets) into one check per entry.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
-
-	var cfg Config
-	meta, err := toml.Decode(string(data), &cfg)
+	cfg, err := Parse(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %w", err)
-	}
-
-	// Strict unknown-key detection: any key not mapped to the schema is an
-	// error (spec §2/§8: unknown keys fail clearly).
-	if undecoded := meta.Undecoded(); len(undecoded) > 0 {
-		keys := make([]string, 0, len(undecoded))
-		for _, k := range undecoded {
-			keys = append(keys, k.String())
-		}
-		sort.Strings(keys)
-		return nil, fmt.Errorf("unknown keys in config: %s", strings.Join(keys, ", "))
-	}
-
-	// Expand plural target lists (urls/hosts/targets) into one check per
-	// entry, so validation and all downstream consumers only see singular keys.
-	if err := expandCheckTargets(&cfg); err != nil {
 		return nil, err
 	}
-
-	return &cfg, nil
+	if err := expandCheckTargets(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
 // expandCheckTargets expands the plural target lists of [[checks]] entries

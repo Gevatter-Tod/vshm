@@ -16,6 +16,8 @@ v1 scope: Linux amd64 with systemd only. The agent is a single C-free binary at
 | `vshm status [stateDir]` | last observations/ages, incidents, pending/delivery/discard counts and reasons, storage fault, DB health | 0 / 1 |
 | `vshm test-matrix [cli] [room] [message]` | the **only** command that sends an explicit test message | 0 sent / 1 failed |
 | `vshm run [config] [stateDir]` | the agent in foreground (what systemd runs): all checks run promptly at startup; failure/recovery messages are sent as soon as they are recorded; the current-date report is sent via Matrix right after the startup pass (date key prevents duplicates); afterwards checks/reports follow the configured schedule | 0 on clean shutdown / nonzero on error or cleanup failure |
+| `vshm add-check [flags] [config]` | append a new `[[checks]]` entry; interactive prompts fill any value not given as a flag (e.g. `vshm add-check --type http --id my-check --url https://example.com/health`) | 0 added / 1 invalid input or validation failure (nothing written) |
+| `vshm remove-check <check_id> [config]` | remove exactly one `[[checks]]` entry by check_id (for a plural-list entry, the base id removes the whole entry); unknown ids fail and list the configured ids | 0 removed / 1 unknown id or validation failure (nothing written) |
 | `vshm help [command]` | usage overview with the full command list; `vshm --help`, `vshm -h` and bare `vshm` print the same overview, `vshm help <command>` / `vshm <command> --help` print command-specific usage (arguments, behavior notes); pure local command — no config file, state dir or network needed | 0 / 1 for `vshm help <unknown>` |
 
 Errors are nonzero and sanitized (no secrets, SQL text, or row values in output); unknown
@@ -115,6 +117,43 @@ then always uses the stored room ID. If resolution fails during `run`/`once`
 the agent logs a sanitized warning and continues monitoring with delivery
 fail-closed; `validate-matrix`/`test-matrix` exit nonzero instead.
 
+### Configuration commands (`add-check` / `remove-check`)
+
+`vshm add-check` and `vshm remove-check <check_id>` modify `/etc/vshm/vshm.toml`
+through a safe mutation path: the result is validated (strict parse, plural
+target expansion, then the equivalent of `validate-config`) **before** anything
+is written — an invalid result aborts without touching the file. Writes are
+atomic (temp file + rename) and the previous config is kept at
+`/etc/vshm/vshm.toml.bak`; file ownership (`root:vshm`) and the restrictive
+mode (`0640`) are preserved. The rest of the file (comments, formatting,
+plural `urls`/`hosts`/`targets` entries) is left byte-identical: `add-check`
+appends one rendered `[[checks]]` block, `remove-check` cuts exactly the
+matching block.
+
+- **Privileges**: the config is root-owned, so run the commands via sudo:
+  `sudo vshm add-check ...`, `sudo vshm remove-check <check_id>`.
+- **Restart**: config changes take effect only after
+  `sudo systemctl restart vshm` (a reminder is printed after every change).
+- **Secrets**: credential/secret files under `/etc/vshm/secrets` are only
+  *referenced* by checks — these commands never create or modify them; a
+  reminder is printed when a check references one.
+- **Interactive by default**: `vshm add-check` prompts for every value not
+  passed as a flag (`--type`, `--id`, `--target`/`--targets`, `--url`/`--urls`,
+  `--host`/`--hosts`, `--port`, `--socket`, `--database`, `--tls-ca`,
+  `--query`, `--credential-file`, `--secret-file`, `--expected-status`,
+  `--contains`, `--depth`, `--interval`, `--timeout`, `--config`). For
+  scripting, pass all needed flags and redirect stdin from `/dev/null`;
+  unanswered optional prompts are then skipped:
+
+```bash
+sudo vshm add-check --type http --id web-health --url https://example.com/health \
+    --expected-status 200 --interval 1m < /dev/null
+sudo vshm add-check --type ping --id gateways --hosts 192.0.2.1,192.0.2.2 < /dev/null
+sudo vshm remove-check web-health
+sudo vshm validate-config     # optional sanity check (mutations already validate)
+sudo systemctl restart vshm
+```
+
 ## Secrets
 
 ```bash
@@ -146,6 +185,8 @@ journalctl -u vshm -f                 # logs (sole destination, bounded/sanitize
 /usr/bin/vshm validate-config
 /usr/bin/vshm validate-matrix         # non-sending compatibility check
 /usr/bin/vshm test-matrix             # explicit encrypted test send — only after approval
+sudo vshm add-check --type ping --id ping-gw --host 192.0.2.1 < /dev/null   # add a check
+sudo vshm remove-check ping-gw       # remove a check by id
 ```
 
 Matrix notifications are sent once per incident: one failure message when an
