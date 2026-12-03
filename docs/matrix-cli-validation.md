@@ -605,11 +605,12 @@ matrix-commander-rs --help | grep -i encryption
 # List rooms
 matrix-commander-rs --rooms
 
-# Send message (encryption enabled by default)
-matrix-commander-rs --message "Hello" --room !roomid:matrix.org
+# Send message (encryption enabled by default; --sync off skips the slow
+# initial full sync before sending to avoid TLS timeouts)
+matrix-commander-rs --sync off --message "Hello" --room !roomid:matrix.org
 
 # Specify custom store directory
-matrix-commander-rs --message "Hello" --room !roomid:matrix.org -s /var/lib/vshm/matrix-crypto
+matrix-commander-rs --sync off --message "Hello" --room !roomid:matrix.org -s /var/lib/vshm/matrix-crypto
 ```
 
 ## 12. Notes and Observations

@@ -3,6 +3,7 @@ package matrixtransport
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Gevatter-Tod/vshm/internal/logging"
@@ -436,5 +437,30 @@ func TestErrorTypes(t *testing.T) {
 	// Verify they are different errors
 	if errors.Is(ErrIncompatible, ErrNotEncrypted) {
 		t.Error("ErrIncompatible and ErrNotEncrypted should be different errors")
+	}
+}
+
+func TestSendArgs(t *testing.T) {
+	args := sendArgs("hello", "!room:matrix.org")
+
+	// "--sync off" must be present so the CLI skips its default full initial
+	// sync before sending, which is slow and causes TLS timeouts (issue #20)
+	syncOff := false
+	for i, a := range args {
+		if a == "--sync" && i+1 < len(args) && args[i+1] == "off" {
+			syncOff = true
+		}
+	}
+	if !syncOff {
+		t.Errorf("sendArgs() = %v, want it to contain \"--sync off\"", args)
+	}
+
+	// Message and room must be passed as an argument vector (no shell interpolation)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--message hello") {
+		t.Errorf("sendArgs() = %v, want it to contain \"--message\" with the payload", args)
+	}
+	if !strings.Contains(joined, "--room !room:matrix.org") {
+		t.Errorf("sendArgs() = %v, want it to contain \"--room\" with the room ID", args)
 	}
 }
