@@ -104,6 +104,15 @@ Each list entry expands at load time into its own check with a derived
 of the target, e.g. `gateways-1a2b3c4d`). See `config/example.toml` for a
 full example.
 
+`room_id` accepts a Matrix room ID (`!room:server`) or a room alias
+(`#room:server`). At startup (`run`, `once`, `validate-matrix`, `test-matrix`)
+a configured alias is resolved to its room ID via the homeserver (using the
+`matrix-commander-rs` credentials) and the resolved room ID is written back to
+`room_id` in the config file, preserving comments and permissions; sending
+then always uses the stored room ID. If resolution fails during `run`/`once`
+the agent logs a sanitized warning and continues monitoring with delivery
+fail-closed; `validate-matrix`/`test-matrix` exit nonzero instead.
+
 ## Secrets
 
 ```bash

@@ -202,7 +202,7 @@ $ cat /etc/vshm/vshm.toml 2>/dev/null || echo "Not found"
 ```
 
 **Expected:**
-- `[agent].room_id` matches the Matrix room ID
+- `[agent].room_id` is a room ID (`!room:server`) matching the target room — a configured alias (`#room:server`) is resolved via the homeserver and persisted at startup, so after startup the stored value is the room ID used for sending
 - Configuration is valid (passes `vshm validate-config`)
 
 **Recorded (Development System):**
