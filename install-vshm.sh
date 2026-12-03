@@ -13,11 +13,12 @@
 #     service can read/write the matrix-commander-rs credentials and crypto store
 #     in the vshm home directory (the unit's ProtectSystem=strict keeps the rest
 #     of the filesystem read-only)
-#   - net.ipv4.ping_group_range extended (never narrowed) to also cover the vshm
-#     group, so ping works without cap_net_raw (which NoNewPrivileges=true blocks);
-#     applied before anything is installed; in restricted environments where the
-#     sysctl is read-only, set VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue with a
-#     warning instead of aborting
+#   - net.ipv4.ping_group_range adjusted to also cover the vshm group, so ping
+#     works without cap_net_raw (which NoNewPrivileges=true blocks); the existing
+#     range is never narrowed, and in the kernel's default "nobody may ping"
+#     state (1 0) exactly the vshm group is granted; applied before anything is
+#     installed; in restricted environments where the sysctl is read-only, set
+#     VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue with a warning instead of aborting
 #   - vshm itself is never executed as root (avoids root-owned state files)
 #
 # Usage: sudo ./install-vshm.sh
@@ -107,14 +108,15 @@ fetch "$RAW/config/example.toml"    -o "$TMP/example.toml" || die "could not fet
 # --- 2b. Verify the unit on the temporary copy, before anything is installed ---
 # A unit that fails verification must never reach /usr/lib/systemd or stop an
 # already-running service, so this runs before any file is written and before
-# the upgrade path stops vshm. (Benign warnings about unrelated units do not
-# abort; only real errors do.)
+# the upgrade path stops vshm. verify must exit 0; the only tolerated failure is
+# on fresh installs, where its complaint that ExecStart is not executable (the
+# binary is not installed yet) is filtered out. Anything else aborts the install.
 if command -v systemd-analyze >/dev/null 2>&1; then
     VERIFY_OUT="$(systemd-analyze verify "$TMP/vshm.service" 2>&1)" && VERIFY_RC=0 || VERIFY_RC=$?
     if [ ! -x "$BIN_DST" ]; then
-        # Fresh install: /usr/bin/vshm is not in place yet, so verify's
-        # "not executable" complaint about ExecStart is expected — filter it.
-        VERIFY_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -vF 'Command /usr/bin/vshm is not executable' || true)"
+        # Fresh install: filter verify's "not executable" note about ExecStart
+        # (whitespace-tolerant; verify the wording against systemd 247 too).
+        VERIFY_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -vE "Command +${BIN_DST} +is not executable" || true)"
     fi
     if [ "$VERIFY_RC" -ne 0 ] && [ -n "$VERIFY_OUT" ]; then
         printf '%s\n' "$VERIFY_OUT" >&2
@@ -144,47 +146,58 @@ fi
 VSHM_GID="$(getent group vshm | cut -d: -f3)"
 [ -n "$VSHM_GID" ] || die "group 'vshm' not found"
 
-# --- 3b. Unprivileged ping: extend net.ipv4.ping_group_range to cover the vshm
-#         group — before anything is installed and before the service is stopped ---
+# --- 3b. Unprivileged ping: make net.ipv4.ping_group_range cover the vshm group —
+#         before anything is installed and before the service is stopped ---
 # NoNewPrivileges=true makes ping's file capability (cap_net_raw) ineffective and
 # the sandbox is deliberately never weakened, so an unprivileged ICMP echo socket
 # via net.ipv4.ping_group_range is the only way ping checks can pass under
-# systemd. The existing system-wide range is extended to also cover the vshm
-# group — never narrowed — so other users on the host keep their ping access.
+# systemd. Rules:
+#   - if the current range already covers the vshm group, leave it untouched;
+#   - if the current range is empty (kernel default "1 0": nobody may ping),
+#     grant exactly the vshm group — not every group from 1 up to it;
+#   - otherwise extend the range to cover the vshm group, never narrow it, and
+#     warn that the contiguous range also grants the groups in between.
 PGR_OK=0
 PGR_CUR="$(sysctl -n net.ipv4.ping_group_range 2>/dev/null || true)"
 if [ -n "$PGR_CUR" ]; then
     read -r PGR_MIN PGR_MAX <<< "$PGR_CUR"
 else
-    PGR_MIN=0
-    PGR_MAX=2147483647
+    PGR_MIN=1
+    PGR_MAX=0
 fi
 if [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; then
     NEW_MIN="$PGR_MIN"
     NEW_MAX="$PGR_MAX"
     PGR_OK=1
     log "net.ipv4.ping_group_range already covers the vshm group $VSHM_GID (current: $PGR_MIN $PGR_MAX) — leaving it unchanged"
+elif [ "$PGR_MIN" -gt "$PGR_MAX" ]; then
+    NEW_MIN="$VSHM_GID"
+    NEW_MAX="$VSHM_GID"
 else
     NEW_MIN=$(( PGR_MIN < VSHM_GID ? PGR_MIN : VSHM_GID ))
     NEW_MAX=$(( PGR_MAX > VSHM_GID ? PGR_MAX : VSHM_GID ))
+    warn "extending net.ipv4.ping_group_range from $PGR_MIN $PGR_MAX to $NEW_MIN $NEW_MAX also grants unprivileged ping to every group in between, not just the vshm group $VSHM_GID"
 fi
-printf '# Managed by install-vshm.sh — allow unprivileged ping; existing range preserved, extended to cover group vshm\nnet.ipv4.ping_group_range = %s %s\n' \
-    "$NEW_MIN" "$NEW_MAX" > "$SYSCTL_DST"
-chmod 0644 "$SYSCTL_DST"
 if [ "$PGR_OK" -eq 0 ]; then
-    if sysctl -q -p "$SYSCTL_DST" >/dev/null 2>&1; then
+    if sysctl -q -w "net.ipv4.ping_group_range=$NEW_MIN $NEW_MAX" >/dev/null 2>&1; then
         read -r PGR_MIN PGR_MAX <<< "$(sysctl -n net.ipv4.ping_group_range)"
         if [ "$PGR_MIN" -le "$VSHM_GID" ] && [ "$VSHM_GID" -le "$PGR_MAX" ]; then
             PGR_OK=1
-            log "extended net.ipv4.ping_group_range to $NEW_MIN $NEW_MAX so it covers the vshm group $VSHM_GID ($SYSCTL_DST)"
+            log "set net.ipv4.ping_group_range = $NEW_MIN $NEW_MAX so it covers the vshm group $VSHM_GID"
         fi
     fi
 fi
-if [ "$PGR_OK" -ne 1 ]; then
+if [ "$PGR_OK" -eq 1 ]; then
+    # Persist only after the runtime value is confirmed, so a failed apply never
+    # leaves a file that would take effect at the next reboot.
+    printf '# Managed by install-vshm.sh — allow unprivileged ping; existing range preserved, extended to cover group vshm\nnet.ipv4.ping_group_range = %s %s\n' \
+        "$NEW_MIN" "$NEW_MAX" > "$SYSCTL_DST"
+    chmod 0644 "$SYSCTL_DST"
+else
     if [ "${VSHM_ALLOW_PING_RANGE_FAILURE:-0}" = "1" ]; then
-        warn "net.ipv4.ping_group_range does not cover the vshm group $VSHM_GID and could not be applied ($SYSCTL_DST) — ping checks will fail under systemd; continuing because VSHM_ALLOW_PING_RANGE_FAILURE=1"
+        warn "net.ipv4.ping_group_range does not cover the vshm group $VSHM_GID and could not be set to $NEW_MIN $NEW_MAX — ping checks will fail under systemd; continuing because VSHM_ALLOW_PING_RANGE_FAILURE=1"
     else
-        die "could not apply $SYSCTL_DST — without net.ipv4.ping_group_range covering group $VSHM_GID, ping checks fail under NoNewPrivileges=true; apply it manually (sysctl -w net.ipv4.ping_group_range=\"$NEW_MIN $NEW_MAX\") and re-run, or set VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue anyway (e.g. in containers where the sysctl is read-only)"
+        die "could not set net.ipv4.ping_group_range to $NEW_MIN $NEW_MAX — without it covering group $VSHM_GID, ping checks fail under NoNewPrivileges=true; apply it manually (sysctl -w net.ipv4.ping_group_range=\"$NEW_MIN $NEW_MAX\") and re-run, or set VSHM_ALLOW_PING_RANGE_FAILURE=1 to continue anyway (e.g. in containers where the sysctl is read-only)"
     fi
 fi
 
