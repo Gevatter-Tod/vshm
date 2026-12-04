@@ -29,6 +29,9 @@ make verify-unit  # systemd-analyze verify packaging/vshm.service
 
 ## Installation from release
 
+
+```bash
 wget https://raw.githubusercontent.com/Gevatter-Tod/vshm/refs/heads/main/install-vshm.sh
 chmod 777 ./install-vshm.sh
 sudo ./install-vshm.sh
+```

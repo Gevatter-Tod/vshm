@@ -146,8 +146,10 @@ matching block.
   unanswered optional prompts are then skipped:
 - **http `expected_status` autodiscovery**: when `vshm add-check` configures
   an `http` check without `--expected-status`, it probes the URL(s) once and
-  adopts the returned status code (the final one after redirects) as
-  `expected_status`, written into the config. Only an actual HTTP response is
+  adopts the returned status code as `expected_status`, written into the
+  config. Redirects are not followed during the probe — the same as the
+  runtime http check — so a redirecting URL learns the redirect code itself
+  (e.g. 301), which is what the check will observe at runtime. Only an actual HTTP response is
   learned — a connection error/timeout reports a failure and stores nothing.
   A negative code (e.g. 404) is reported as a failed test; interactively you
   can then abort the configuration or enter the code manually, and in

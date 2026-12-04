@@ -18,8 +18,9 @@ import (
 const probeTimeoutDefault = 10 * time.Second
 
 // probeHTTPStatus performs a GET against rawURL and returns the status code
-// of the response actually received: redirects are followed (default client
-// behavior), so a redirect chain yields the final response's code. TLS is
+// of the response actually received for that URL: redirects are not followed
+// (http.ErrUseLastResponse), matching the runtime http check, so a redirect
+// yields the redirect code itself (e.g. 301), not the final one. TLS is
 // verified. Only an actual HTTP response produces a code — a connection
 // error, timeout or non-http(s) URL yields an error and no code, so no bogus
 // baseline can be learned from them.
@@ -39,6 +40,9 @@ func probeHTTPStatus(ctx context.Context, rawURL string, timeout time.Duration) 
 		Timeout: timeout,
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: false},
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse // Reject redirects, like the runtime http check
 		},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)

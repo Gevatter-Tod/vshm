@@ -44,10 +44,11 @@ func TestProbeHTTPStatus(t *testing.T) {
 		t.Errorf("want 204, got code=%d err=%v", code, err)
 	}
 
-	// Redirects are followed: the final response's code is returned.
+	// Redirects are not followed (matching the runtime http check): the
+	// redirect response's own code is returned, not the final one.
 	code, err = probeHTTPStatus(context.Background(), srv.URL+"/redirect", 0)
-	if err != nil || code != 200 {
-		t.Errorf("want final 200 after redirect, got code=%d err=%v", code, err)
+	if err != nil || code != 302 {
+		t.Errorf("want redirect code 302 (not followed), got code=%d err=%v", code, err)
 	}
 
 	// A negative response is still an actual response (no error, code returned).

@@ -377,9 +377,10 @@ func TestAddCheckHTTPAutodiscoverNon200(t *testing.T) {
 	}
 }
 
-// TestAddCheckHTTPAutodiscoverFollowsRedirect: the learned code is the final
-// status after redirects, not the intermediate one.
-func TestAddCheckHTTPAutodiscoverFollowsRedirect(t *testing.T) {
+// TestAddCheckHTTPAutodiscoverRedirectNotFollowed: the learned code is the
+// redirect response's own status, not the final one after redirects — the
+// probe must match the runtime http check, which rejects redirects.
+func TestAddCheckHTTPAutodiscoverRedirectNotFollowed(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/old", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/final", http.StatusFound)
@@ -397,8 +398,8 @@ func TestAddCheckHTTPAutodiscoverFollowsRedirect(t *testing.T) {
 		t.Fatalf("AddCheckIO: %v", err)
 	}
 	data, _ := os.ReadFile(cfgPath)
-	if !strings.Contains(string(data), "expected_status = 200") {
-		t.Errorf("want learned final status 200 after redirect, got: %s", data)
+	if !strings.Contains(string(data), "expected_status = 302") {
+		t.Errorf("want learned redirect status 302 (redirect not followed), got: %s", data)
 	}
 }
 
