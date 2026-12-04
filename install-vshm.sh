@@ -108,19 +108,32 @@ fetch "$RAW/config/example.toml"    -o "$TMP/example.toml" || die "could not fet
 # --- 2b. Verify the unit on the temporary copy, before anything is installed ---
 # A unit that fails verification must never reach /usr/lib/systemd or stop an
 # already-running service, so this runs before any file is written and before
-# the upgrade path stops vshm. verify must exit 0; the only tolerated failure is
-# on fresh installs, where its complaint that ExecStart is not executable (the
-# binary is not installed yet) is filtered out. Anything else aborts the install.
+# the upgrade path stops vshm. Only problems of the unit under test may abort
+# the install: verify also loads the unit's dependency graph and prints parse
+# warnings of unrelated, already-installed units on the host (systemd issue
+# #15342), which concern other packages and must not block a fresh install.
+# On fresh installs the expected "ExecStart not executable" complaint (the
+# binary is not installed yet) is filtered out as well; verify's exit status
+# is therefore not consulted at all (it is non-zero on every fresh install).
 if command -v systemd-analyze >/dev/null 2>&1; then
-    VERIFY_OUT="$(systemd-analyze verify "$TMP/vshm.service" 2>&1)" && VERIFY_RC=0 || VERIFY_RC=$?
+    VERIFY_OUT="$(systemd-analyze verify "$TMP/vshm.service" 2>&1)" || true
     if [ ! -x "$BIN_DST" ]; then
         # Fresh install: filter verify's "not executable" note about ExecStart
         # (whitespace-tolerant; verify the wording against systemd 247 too).
         VERIFY_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -vE "Command +${BIN_DST} +is not executable" || true)"
     fi
-    if [ "$VERIFY_RC" -ne 0 ] && [ -n "$VERIFY_OUT" ]; then
-        printf '%s\n' "$VERIFY_OUT" >&2
+    # Only judge the unit under test: lines about it reference the unit
+    # (path or id) or its ExecStart binary; anything else is host-side noise
+    # from other packages and is reported as a warning instead.
+    OWN_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -F -e 'vshm.service' -e "$BIN_DST" || true)"
+    OTHER_OUT="$(printf '%s\n' "$VERIFY_OUT" | grep -vF -e 'vshm.service' -e "$BIN_DST" || true)"
+    if [ -n "$OWN_OUT" ]; then
+        printf '%s\n' "$OWN_OUT" >&2
         die "systemd-analyze verify reported problems for the unit from $TAG (see above) — not installing it; fix the unit upstream and re-run"
+    fi
+    if [ -n "$OTHER_OUT" ]; then
+        warn "verify also reported problems in units NOT shipped by vshm (pre-existing on this host, ignored):"
+        printf '%s\n' "$OTHER_OUT" >&2
     fi
     log "systemd-analyze verify passed for the unit from $TAG"
 fi
