@@ -84,7 +84,7 @@ systemd the unit fails to load rather than silently dropping protections).
 host_name = "my-server"
 interval = "30m"      # default 30m, range 1m-7d
 timeout = "10s"       # default 10s, range 1-300s, must be < interval
-report_time = "09:00" # daily report, server-local HH:MM
+report_time = "09:00" # daily report, server-local time HH:MM
 room_id = "!roomid:matrix.org"
 
 [[checks]]
@@ -144,6 +144,16 @@ matching block.
   `--contains`, `--depth`, `--interval`, `--timeout`, `--config`). For
   scripting, pass all needed flags and redirect stdin from `/dev/null`;
   unanswered optional prompts are then skipped:
+- **http `expected_status` autodiscovery**: when `vshm add-check` configures
+  an `http` check without `--expected-status`, it probes the URL(s) once and
+  adopts the returned status code (the final one after redirects) as
+  `expected_status`, written into the config. Only an actual HTTP response is
+  learned — a connection error/timeout reports a failure and stores nothing.
+  A negative code (e.g. 404) is reported as a failed test; interactively you
+  can then abort the configuration or enter the code manually, and in
+  non-interactive mode the check is added without `expected_status` (runtime
+  default 200 applies). An explicit `--expected-status` always wins and skips
+  the probe.
 
 ```bash
 sudo vshm add-check --type http --id web-health --url https://example.com/health \
