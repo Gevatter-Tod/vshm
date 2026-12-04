@@ -84,7 +84,7 @@ systemd the unit fails to load rather than silently dropping protections).
 host_name = "my-server"
 interval = "30m"      # default 30m, range 1m-7d
 timeout = "10s"       # default 10s, range 1-300s, must be < interval
-report_time = "09:00" # daily report, server-local time HH:MM
+report_time = "09:00" # daily report, server-local HH:MM
 room_id = "!roomid:matrix.org"
 
 [[checks]]
