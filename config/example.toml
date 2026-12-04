@@ -64,7 +64,9 @@
   # http-specific: URL to check
   url = "https://example.com/health"
   
-  # http-specific: expected HTTP status code (default: 200)
+  # http-specific: expected HTTP status code (runtime default: 200;
+  # `vshm add-check` autodiscovers it from the live endpoint when omitted
+  # and writes the learned code here)
   expected_status = 200
   
   # http-specific: optional body substring to check

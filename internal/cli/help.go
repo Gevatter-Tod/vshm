@@ -145,7 +145,9 @@ Flags:
   --query SQL            mysql: single read-only SELECT
   --credential-file PATH credential file (referenced only, never created)
   --secret-file PATH     secret file (referenced only, never created)
-  --expected-status N    http: expected HTTP status code
+  --expected-status N    http: expected HTTP status code (omitted = autodiscovered
+                         from the live endpoint; a negative code like 404 is reported
+                         as a failed test and can be entered manually or aborted)
   --contains TEXT        http: required body substring
   --depth N              webdav: PROPFIND depth, 0 or 1
   --interval D           per-check interval override (1m-7d)

@@ -3,8 +3,12 @@ package cli
 import (
 	"bytes"
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -81,12 +85,19 @@ func TestAddCheckNonInteractiveFlags(t *testing.T) {
 }
 
 // TestAddCheckPluralURLsFlag: a comma-separated --urls list becomes a plural
-// entry that expands into derived per-target check ids.
+// entry that expands into derived per-target check ids. Both URLs answer 204,
+// so the expected_status is autodiscovered and written into the entry.
 func TestAddCheckPluralURLsFlag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	urlA, urlB := srv.URL+"/a", srv.URL+"/b"
+
 	cfgPath := writeConfigCmdConfig(t)
 	var out bytes.Buffer
 
-	args := []string{"--type", "http", "--id", "sites", "--urls", "https://a.example/health, https://b.example/health", cfgPath}
+	args := []string{"--type", "http", "--id", "sites", "--urls", urlA + ", " + urlB, cfgPath}
 	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("AddCheckIO: %v", err)
 	}
@@ -94,8 +105,15 @@ func TestAddCheckPluralURLsFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `urls = ["https://a.example/health", "https://b.example/health"]`) {
+	wantURLs := "urls = [" + strconv.Quote(urlA) + ", " + strconv.Quote(urlB) + "]"
+	if !strings.Contains(string(data), wantURLs) {
 		t.Errorf("plural urls not written: %s", data)
+	}
+	if !strings.Contains(string(data), "expected_status = 204") {
+		t.Errorf("autodiscovered expected_status not written: %s", data)
+	}
+	if !strings.Contains(out.String(), "autodiscovered expected_status = 204") {
+		t.Errorf("autodiscovery notice missing in output: %q", out.String())
 	}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -112,6 +130,11 @@ func TestAddCheckPluralURLsFlag(t *testing.T) {
 			t.Errorf("derived id must be <id>-<8 hex>: %q", id)
 		}
 	}
+	for _, c := range cfg.Checks {
+		if strings.HasPrefix(c.CheckID, "sites-") && c.ExpectedStatus != 204 {
+			t.Errorf("derived check must carry the learned expected_status: %+v", c)
+		}
+	}
 }
 
 // TestAddCheckSingularAndPluralFlagConflict: --url with --urls is rejected.
@@ -126,11 +149,18 @@ func TestAddCheckSingularAndPluralFlagConflict(t *testing.T) {
 }
 
 // TestAddCheckInteractive: prompts fill every value when no flags are given.
+// The empty expected_status answer triggers autodiscovery against the local
+// test server (200), which lands in the config.
 func TestAddCheckInteractive(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
 	cfgPath := writeConfigCmdConfig(t)
 	var out bytes.Buffer
-	// type, id, urls(empty), url, expected_status, contains, credential_file, secret_file, interval, timeout
-	input := "http\nmy-web\n\nhttps://example.org/health\n\n\n\n\n1m\n5s\n"
+	// type, id, urls(empty), url, expected_status(empty = autodiscover), contains, credential_file, secret_file, interval, timeout
+	input := "http\nmy-web\n\n" + srv.URL + "/health\n\n\n\n\n1m\n5s\n"
 
 	if err := AddCheckIO(context.Background(), []string{cfgPath}, strings.NewReader(input), &out); err != nil {
 		t.Fatalf("AddCheckIO: %v", err)
@@ -144,6 +174,9 @@ func TestAddCheckInteractive(t *testing.T) {
 	}
 	if cfg.Checks[1].Interval != "1m" || cfg.Checks[1].Timeout != "5s" {
 		t.Errorf("overrides not applied: %+v", cfg.Checks[1])
+	}
+	if cfg.Checks[1].ExpectedStatus != 200 {
+		t.Errorf("want autodiscovered expected_status 200, got %+v", cfg.Checks[1])
 	}
 }
 
@@ -200,9 +233,14 @@ func TestAddCheckInvalidResultAborts(t *testing.T) {
 // TestAddCheckSecretReminder: referencing a credential file prints the
 // secrets reminder.
 func TestAddCheckSecretReminder(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
 	cfgPath := writeConfigCmdConfig(t)
 	var out bytes.Buffer
-	args := []string{"--type", "http", "--id", "web-auth", "--url", "https://example.org/health", "--credential-file", "/etc/vshm/secrets/http.ini", cfgPath}
+	args := []string{"--type", "http", "--id", "web-auth", "--url", srv.URL + "/health", "--credential-file", "/etc/vshm/secrets/http.ini", cfgPath}
 	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("AddCheckIO: %v", err)
 	}
@@ -299,5 +337,186 @@ func TestHelpListsConfigCommands(t *testing.T) {
 	}
 	if !TakesFlags("add-check") || TakesFlags("run") {
 		t.Error("TakesFlags wrong")
+	}
+}
+
+// newStatusServer starts a test server that answers every request with code.
+func newStatusServer(t *testing.T, code int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(code)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAddCheckHTTPAutodiscoverNon200: without --expected-status the actually
+// returned code (204) is learned and written into the config.
+func TestAddCheckHTTPAutodiscoverNon200(t *testing.T) {
+	srv := newStatusServer(t, http.StatusNoContent)
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+
+	args := []string{"--type", "http", "--id", "web-health", "--url", srv.URL + "/health", cfgPath}
+	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("AddCheckIO: %v", err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(data), "expected_status = 204") {
+		t.Errorf("learned expected_status not written: %s", data)
+	}
+	if !strings.Contains(out.String(), "autodiscovered expected_status = 204") {
+		t.Errorf("autodiscovery notice missing: %q", out.String())
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Checks[1].ExpectedStatus != 204 {
+		t.Errorf("want ExpectedStatus 204, got %+v", cfg.Checks[1])
+	}
+}
+
+// TestAddCheckHTTPAutodiscoverFollowsRedirect: the learned code is the final
+// status after redirects, not the intermediate one.
+func TestAddCheckHTTPAutodiscoverFollowsRedirect(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/old", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/final", http.StatusFound)
+	})
+	mux.HandleFunc("/final", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+	args := []string{"--type", "http", "--id", "redir", "--url", srv.URL + "/old", cfgPath}
+	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("AddCheckIO: %v", err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(data), "expected_status = 200") {
+		t.Errorf("want learned final status 200 after redirect, got: %s", data)
+	}
+}
+
+// TestAddCheckHTTPNegativeStatusNonInteractive: a negative code (404) is
+// reported as a failed test; non-interactively nothing is learned and the
+// check is added without expected_status (runtime default 200).
+func TestAddCheckHTTPNegativeStatusNonInteractive(t *testing.T) {
+	srv := newStatusServer(t, http.StatusNotFound)
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+
+	args := []string{"--type", "http", "--id", "missing", "--url", srv.URL + "/gone", cfgPath}
+	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("AddCheckIO: %v", err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if strings.Contains(string(data), "expected_status") {
+		t.Errorf("no expected_status may be written for a negative code: %s", data)
+	}
+	if !strings.Contains(out.String(), "HTTP 404") || !strings.Contains(out.String(), "test failed") {
+		t.Errorf("failure must be reported: %q", out.String())
+	}
+	if !strings.Contains(out.String(), "default 200") {
+		t.Errorf("fallback notice missing: %q", out.String())
+	}
+}
+
+// TestAddCheckHTTPNegativeStatusInteractiveManual: after a failed probe
+// (404) the interactive user can enter the code manually.
+func TestAddCheckHTTPNegativeStatusInteractiveManual(t *testing.T) {
+	srv := newStatusServer(t, http.StatusNotFound)
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+
+	args := []string{"--type", "http", "--id", "manual", "--url", srv.URL + "/gone", cfgPath}
+	// urls, expected_status, contains, credential_file, secret_file, interval, timeout (all empty), then manual entry
+	input := "\n\n\n\n\n\n\n302\n"
+	if err := AddCheckIO(context.Background(), args, strings.NewReader(input), &out); err != nil {
+		t.Fatalf("AddCheckIO: %v", err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(data), "expected_status = 302") {
+		t.Errorf("manually entered expected_status not written: %s", data)
+	}
+	if !strings.Contains(out.String(), "manually entered expected_status = 302") {
+		t.Errorf("manual-entry notice missing: %q", out.String())
+	}
+}
+
+// TestAddCheckHTTPProbeFailureInteractiveAbort: after a failed probe the
+// interactive user can stop the configuration of this check; nothing is written.
+func TestAddCheckHTTPProbeFailureInteractiveAbort(t *testing.T) {
+	srv := newStatusServer(t, http.StatusNotFound)
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+
+	args := []string{"--type", "http", "--id", "abort-me", "--url", srv.URL + "/gone", cfgPath}
+	input := "\n\n\n\n\n\n\nabort\n"
+	err := AddCheckIO(context.Background(), args, strings.NewReader(input), &out)
+	if err == nil || !strings.Contains(err.Error(), "aborted") {
+		t.Fatalf("want abort error, got %v", err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if string(data) != configCmdBase {
+		t.Error("file must be unchanged after abort")
+	}
+}
+
+// TestAddCheckHTTPExplicitStatusSkipsProbe: an explicit --expected-status
+// wins and no live probe is performed.
+func TestAddCheckHTTPExplicitStatusSkipsProbe(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+	args := []string{"--type", "http", "--id", "explicit", "--url", srv.URL, "--expected-status", "204", cfgPath}
+	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("AddCheckIO: %v", err)
+	}
+	if hits != 0 {
+		t.Errorf("explicit --expected-status must skip the probe, got %d hits", hits)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if !strings.Contains(string(data), "expected_status = 204") {
+		t.Errorf("explicit expected_status not written: %s", data)
+	}
+	if strings.Contains(out.String(), "autodiscovered") {
+		t.Errorf("no autodiscovery expected with explicit status: %q", out.String())
+	}
+}
+
+// TestAddCheckHTTPConnErrorNonInteractive: a connection error stores no bogus
+// baseline; the failure is reported and the check is added without
+// expected_status.
+func TestAddCheckHTTPConnErrorNonInteractive(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadURL := "http://" + l.Addr().String() + "/"
+	l.Close()
+
+	cfgPath := writeConfigCmdConfig(t)
+	var out bytes.Buffer
+	args := []string{"--type", "http", "--id", "down", "--url", deadURL, cfgPath}
+	if err := AddCheckIO(context.Background(), args, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("AddCheckIO: %v", err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if strings.Contains(string(data), "expected_status") {
+		t.Errorf("no baseline may be learned from a connection error: %s", data)
+	}
+	if !strings.Contains(out.String(), "no HTTP response") || !strings.Contains(out.String(), "test failed") {
+		t.Errorf("connection failure must be reported: %q", out.String())
 	}
 }

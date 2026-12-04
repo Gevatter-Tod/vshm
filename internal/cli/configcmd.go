@@ -104,7 +104,7 @@ func AddCheckIO(ctx context.Context, args []string, in io.Reader, out io.Writer)
 
 	p := &prompter{r: bufio.NewReader(in), out: out}
 
-	check, err := resolveCheck(f, cfg, p)
+	check, err := resolveCheck(ctx, f, cfg, p)
 	if err != nil {
 		return err
 	}
@@ -124,7 +124,7 @@ func AddCheckIO(ctx context.Context, args []string, in io.Reader, out io.Writer)
 // resolveCheck builds the new CheckConfig from flags, prompting for anything
 // missing. Flag-provided values are validated strictly (error, no re-prompt);
 // prompted values are re-asked until valid.
-func resolveCheck(f *addCheckFlags, cfg *config.Config, p *prompter) (config.CheckConfig, error) {
+func resolveCheck(ctx context.Context, f *addCheckFlags, cfg *config.Config, p *prompter) (config.CheckConfig, error) {
 	var check config.CheckConfig
 
 	typ, err := resolveCheckType(f, p)
@@ -231,7 +231,7 @@ func resolveCheck(f *addCheckFlags, cfg *config.Config, p *prompter) (config.Che
 				return check, err
 			}
 		}
-		if check.ExpectedStatus, err = getInt(f.expectedStatus, "expected-status", "expected HTTP status (empty = default 200)", false, func(n int) bool { return n == 0 || (n >= 100 && n <= 599) }); err != nil {
+		if check.ExpectedStatus, err = getInt(f.expectedStatus, "expected-status", "expected HTTP status (empty = autodiscover from the live endpoint)", false, func(n int) bool { return n == 0 || (n >= 100 && n <= 599) }); err != nil {
 			return check, err
 		}
 		if check.BodyContains, err = get(f.contains, "contains", "required body substring (optional)", false); err != nil {
@@ -311,6 +311,16 @@ func resolveCheck(f *addCheckFlags, cfg *config.Config, p *prompter) (config.Che
 	}
 	if check.Timeout, err = resolveDuration(f.timeout, f.set["timeout"], "timeout override (optional, e.g. 10s, range 1s-300s)", p, time.Second, 300*time.Second); err != nil {
 		return check, err
+	}
+
+	// http check without an explicit expected_status: autodiscover it from the
+	// live endpoint (issue #5) so the learned code lands in the .toml config.
+	if check.Type == "http" && check.ExpectedStatus == 0 {
+		code, err := autodiscoverExpectedStatus(ctx, &check, p)
+		if err != nil {
+			return check, err
+		}
+		check.ExpectedStatus = code
 	}
 	return check, nil
 }
