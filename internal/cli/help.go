@@ -27,6 +27,8 @@ var commandEntries = []commandEntry{
 	{"status [stateDir]", "observations/ages, incidents, outbox counts+reasons, storage fault"},
 	{"test-matrix [cli] [room] [message]", "the only sending command: explicit encrypted test"},
 	{"run [config] [stateDir]", "foreground agent"},
+	{"add-check [flags] [config]", "append a new [[checks]] entry (interactive prompts fill missing flags)"},
+	{"remove-check <check_id> [config]", "remove exactly one [[checks]] entry by check_id"},
 	{"version", "print the version"},
 	{"help [command]", "show this overview, or command-specific help"},
 }
@@ -120,6 +122,57 @@ Arguments:
 
 Exit 0 on clean shutdown, nonzero on error or cleanup failure.
 `,
+	"add-check": `Usage: vshm add-check [flags] [config]
+
+Append a new [[checks]] entry to the configuration. Any value not given as a
+flag is asked interactively; with stdin redirected from /dev/null, unanswered
+optional prompts are skipped. The result is validated (equivalent of
+validate-config) before anything is written — an invalid result aborts without
+writing. Writes are atomic (temp file + rename) with a backup at
+<config>.bak; file mode and ownership are preserved.
+
+Flags:
+  --config path          config file (default: /etc/vshm/vshm.toml)
+  --type T               check type: systemd, http, ping, mysql, webdav
+  --id ID                check_id, unique, [a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}
+  --target / --targets   systemd: unit name, or comma-separated unit list
+  --url / --urls         http/webdav: URL, or comma-separated URL list
+  --host / --hosts       ping/mysql: host, or comma-separated host list
+  --port N               mysql: TCP port (default 3306)
+  --socket PATH          mysql: local Unix socket (alternative to host/port/tls-ca)
+  --database NAME        mysql: database to check
+  --tls-ca PATH          mysql: TLS CA certificate (required for TCP)
+  --query SQL            mysql: single read-only SELECT
+  --credential-file PATH credential file (referenced only, never created)
+  --secret-file PATH     secret file (referenced only, never created)
+  --expected-status N    http: expected HTTP status code
+  --contains TEXT        http: required body substring
+  --depth N              webdav: PROPFIND depth, 0 or 1
+  --interval D           per-check interval override (1m-7d)
+  --timeout D            per-check timeout override (1s-300s)
+
+Plural target lists (urls/hosts/targets) expand at load time into one check
+per entry with a derived check_id "<id>-<hash>". Secrets under
+/etc/vshm/secrets are only referenced, never created or modified. Config
+changes need a restart: sudo systemctl restart vshm. The config is
+root-owned — run via sudo. Exit 0 when added, nonzero otherwise (nothing
+written on failure).
+`,
+	"remove-check": `Usage: vshm remove-check <check_id> [config]
+
+Remove exactly the one [[checks]] entry with the given check_id (for a
+plural-list entry, the base id removes the whole entry). Unknown ids fail
+with a list of the configured ids. The result is validated before anything is
+written; writes are atomic with a backup at <config>.bak and preserve file
+mode and ownership. Config changes need a restart: sudo systemctl restart
+vshm. The config is root-owned — run via sudo.
+
+Arguments:
+  check_id  the check_id of the entry to remove (required)
+  config    config file path (default: /etc/vshm/vshm.toml)
+
+Exit 0 when removed, nonzero otherwise (nothing written on failure).
+`,
 	"version": `Usage: vshm version
 
 Print the vshm version and exit 0. Also: vshm -v, vshm --version.
@@ -130,6 +183,13 @@ Show the usage overview, or command-specific usage when a command is
 given. Equivalent forms: vshm --help, vshm -h, vshm <command> --help.
 Exit 0.
 `,
+}
+
+// TakesFlags reports whether the command accepts command-specific flags that
+// its own flag parser handles (so the generic unknown-flag guard must not
+// reject them).
+func TakesFlags(cmd string) bool {
+	return cmd == "add-check"
 }
 
 // Commands returns the runnable command names in help-output order.

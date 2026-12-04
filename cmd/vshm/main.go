@@ -42,10 +42,13 @@ func main() {
 			cli.PrintCommandUsage(os.Stdout, args[0])
 			return
 		}
-		if f := cli.UnknownFlag(args[1:]); f != "" {
-			fmt.Fprintf(os.Stderr, "unknown flag for %s: %s\n", args[0], f)
-			cli.PrintUsage(os.Stderr)
-			os.Exit(1)
+		// Commands that take their own flags parse them internally.
+		if !cli.TakesFlags(args[0]) {
+			if f := cli.UnknownFlag(args[1:]); f != "" {
+				fmt.Fprintf(os.Stderr, "unknown flag for %s: %s\n", args[0], f)
+				cli.PrintUsage(os.Stderr)
+				os.Exit(1)
+			}
 		}
 	}
 
@@ -184,6 +187,23 @@ func main() {
 		}
 		if err := cli.TestMatrix(ctx, cliPath, roomID, message); err != nil {
 			fmt.Fprintf(os.Stderr, "test-matrix: %v\n", err)
+			os.Exit(1)
+		}
+	case "add-check":
+		if err := cli.AddCheck(ctx, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "add-check: %v\n", err)
+			os.Exit(1)
+		}
+	case "remove-check":
+		checkID, configPath := "", ""
+		if len(args) >= 2 {
+			checkID = args[1]
+		}
+		if len(args) >= 3 {
+			configPath = args[2]
+		}
+		if err := cli.RemoveCheck(ctx, checkID, configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "remove-check: %v\n", err)
 			os.Exit(1)
 		}
 	default:
