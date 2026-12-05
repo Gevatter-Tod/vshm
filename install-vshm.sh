@@ -358,6 +358,23 @@ if [ -f "$CREDS" ] && [ -n "$ROOM_ID" ] && [ "$ROOM_ID" != "!roomid:matrix.org" 
     fi
 fi
 
+# --- 5b. Restrictive permissions on the matrix-commander-rs data dir ---
+# matrix-commander-rs creates ~/.local/share/matrix-commander-rs and its store/
+# with the caller's umask; the login above ran as root through this script, so
+# with the usual umask 022 the store ends up world-accessible (755), which vshm's
+# validate-matrix/test-matrix refuse. Enforce 0700 on the data dir and store and
+# 0600 on credentials.json, and pre-create the store so a later first login
+# cannot (re)create it world-accessible.
+MCR_DIR="$VSHM_HOME/.local/share/matrix-commander-rs"
+install -d -o vshm -g vshm -m 0700 "$MCR_DIR" "$MCR_DIR/store"
+chmod 0700 "$MCR_DIR" "$MCR_DIR/store"
+chown vshm:vshm "$MCR_DIR" "$MCR_DIR/store"
+if [ -f "$CREDS" ]; then
+    chmod 0600 "$CREDS"
+    chown vshm:vshm "$CREDS"
+fi
+log "store directory $MCR_DIR/store is 0700 (not world-accessible)"
+
 # --- 6. On upgrade: stop the service, then back up state (same host only) ---
 UPGRADE=0
 if [ -x "$BIN_DST" ]; then
