@@ -128,20 +128,21 @@ func TestRenderFormat(t *testing.T) {
 	}
 	p := ev.Payload
 
-	// Header with host-local DD.MM.YYYY timestamp, no offset.
-	if !strings.Contains(p, "daily report host=test-host at=20.11.2025 09:00:00\n") {
+	// Header with host-local DD.MM.YYYY HH:MM timestamp, bold-marked hostname,
+	// no offset and no seconds.
+	if !strings.Contains(p, "daily report **test-host**, 20.11.2025 09:00\n") {
 		t.Errorf("missing/incorrect header:\n%s", p)
 	}
 	// Metrics come before the check lines.
 	if strings.Index(p, "metrics:") > strings.Index(p, "check web") {
 		t.Errorf("metrics block must precede check lines:\n%s", p)
 	}
-	// Fresh success: checkmark icon, not stale; no timestamp on check lines.
-	if !strings.Contains(p, "✅ check web (http): age=30s reason_code=ok\n") {
+	// Fresh success: checkmark icon, not stale; no age/reason_code, no timestamp.
+	if !strings.Contains(p, "✅ check web (http)\n") {
 		t.Errorf("missing web line:\n%s", p)
 	}
-	// Old failure beyond interval+timeout: cross + hourglass icons.
-	if !strings.Contains(p, "❌⌛ check db (mysql): age=30m0s reason_code=query_failed reason=query_failed: connection refused\n") {
+	// Old failure beyond interval+timeout: cross + hourglass icons, reason only.
+	if !strings.Contains(p, "❌⌛ check db (mysql): reason: query_failed: connection refused\n") {
 		t.Errorf("missing stale db line:\n%s", p)
 	}
 	// Only the header line carries a date/time.

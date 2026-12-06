@@ -29,9 +29,17 @@ make verify-unit  # systemd-analyze verify packaging/vshm.service
 
 ## Installation from release
 
-
+Download install script:
 ```bash
 wget https://raw.githubusercontent.com/Gevatter-Tod/vshm/refs/heads/main/install-vshm.sh
+```
+
+Make it executable and run it.
+```bash
 chmod 777 ./install-vshm.sh
 sudo ./install-vshm.sh
 ```
+
+## Requirements and limitations
+
+matrix-commander-rs does not run Ubuntu <24.04. which makes ubuntu >= 24.04 a requirement

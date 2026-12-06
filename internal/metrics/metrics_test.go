@@ -136,12 +136,12 @@ func TestCollectUnavailableSources(t *testing.T) {
 
 	// Unavailable metrics must never surface as zero values in the report.
 	out := Render(snap)
-	for _, want := range []string{"load=UNAVAILABLE(", "mem=UNAVAILABLE(", "mount /: UNAVAILABLE(", "uptime=UNAVAILABLE("} {
+	for _, want := range []string{"load: UNAVAILABLE(", "mem: UNAVAILABLE(", "mount /: UNAVAILABLE(", "uptime: UNAVAILABLE("} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered report missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "load1=0.00") || strings.Contains(out, "mem_total=0.0 MiB") || strings.Contains(out, "uptime=0s") {
+	if strings.Contains(out, "load1: 0.00") || strings.Contains(out, "mem_total: 0.0 MiB") || strings.Contains(out, "uptime: 0s") {
 		t.Errorf("report must not render zero for unavailable metrics:\n%s", out)
 	}
 }
@@ -163,7 +163,7 @@ func TestCollectMountUnavailableDoesNotAffectOthers(t *testing.T) {
 		t.Errorf("missing mount = %+v, want unavailable", snap.Mounts[1])
 	}
 	out := Render(snap)
-	if !strings.Contains(out, "mount /: total=") || !strings.Contains(out, "mount /missing: UNAVAILABLE(") {
+	if !strings.Contains(out, "mount /: total: ") || !strings.Contains(out, "mount /missing: UNAVAILABLE(") {
 		t.Errorf("render should mix available and unavailable mounts:\n%s", out)
 	}
 }
@@ -353,11 +353,11 @@ func TestRenderFullSnapshot(t *testing.T) {
 
 	wants := []string{
 		"metrics:",
-		"load1=1.23 load5=0.99 load15=0.77",
-		"mem_total=16384.0 MiB mem_available=4096.0 MiB mem_used=12288.0 MiB",
-		"mount /: total=204800.0 MiB available=61440.0 MiB used=122880.0 MiB",
-		"mount /data: total=102400.0 MiB available=40960.0 MiB used=51200.0 MiB",
-		"uptime=90061s",
+		"load1: 1.23 load5: 0.99 load15: 0.77",
+		"mem_total: 16.4GB mem_available: 4.1GB mem_used: 12.3GB",
+		"mount /: total: 204.8GB available: 61.4GB used: 122.9GB",
+		"mount /data: total: 102.4GB available: 41.0GB used: 51.2GB",
+		"uptime: 1.0d",
 	}
 	for _, w := range wants {
 		if !strings.Contains(out, w) {
@@ -384,14 +384,36 @@ func TestFormatHelpers(t *testing.T) {
 	if got := FormatLoad(1.234); got != "1.23" {
 		t.Errorf("FormatLoad = %q", got)
 	}
-	if got := FormatMiB(1024 * 1024); got != "1.0 MiB" {
-		t.Errorf("FormatMiB = %q", got)
+	if got := FormatBytes(1024 * 1024); got != "1.0 MiB" {
+		t.Errorf("FormatBytes(1 MiB) = %q", got)
 	}
-	if got := FormatMiB(0); got != "0.0 MiB" {
-		t.Errorf("FormatMiB(0) = %q", got)
+	if got := FormatBytes(0); got != "0.0 MiB" {
+		t.Errorf("FormatBytes(0) = %q", got)
 	}
-	if got := FormatUptime(90061 * time.Second); got != "90061s" {
-		t.Errorf("FormatUptime = %q", got)
+	// GB kicks in only strictly above 1000 MiB.
+	if got := FormatBytes(1000 * mib); got != "1000.0 MiB" {
+		t.Errorf("FormatBytes(1000 MiB) = %q, want MiB", got)
+	}
+	if got := FormatBytes(1001 * mib); got != "1.0GB" {
+		t.Errorf("FormatBytes(1001 MiB) = %q, want 1.0GB", got)
+	}
+	if got := FormatBytes(3563624755); got != "3.4GB" { // 3398.7 MiB
+		t.Errorf("FormatBytes(3398.7 MiB) = %q, want 3.4GB", got)
+	}
+	if got := FormatUptime(45 * time.Second); got != "45s" {
+		t.Errorf("FormatUptime(45s) = %q", got)
+	}
+	if got := FormatUptime(1039 * time.Second); got != "17.3m" {
+		t.Errorf("FormatUptime(1039s) = %q", got)
+	}
+	if got := FormatUptime(18720 * time.Second); got != "5.2h" {
+		t.Errorf("FormatUptime(18720s) = %q", got)
+	}
+	if got := FormatUptime(3271025 * time.Second); got != "37.9d" {
+		t.Errorf("FormatUptime(3271025s) = %q", got)
+	}
+	if got := FormatUptime(90061 * time.Second); got != "1.0d" {
+		t.Errorf("FormatUptime(90061s) = %q", got)
 	}
 }
 
@@ -419,7 +441,7 @@ func TestCollectRealSystem(t *testing.T) {
 		t.Errorf("real mount usage invalid: %+v", snap.Mounts[0])
 	}
 	out := Render(snap)
-	if !strings.Contains(out, "load1=") || !strings.Contains(out, "mem_total=") || !strings.Contains(out, "mount /:") || !strings.Contains(out, "uptime=") {
+	if !strings.Contains(out, "load1: ") || !strings.Contains(out, "mem_total: ") || !strings.Contains(out, "mount /:") || !strings.Contains(out, "uptime: ") {
 		t.Errorf("real render incomplete:\n%s", out)
 	}
 	t.Logf("real host metrics render:\n%s", out)

@@ -12,9 +12,10 @@
 //     gap fires at the first valid local instant after the gap; a time inside
 //     a fall-back fold fires at its first occurrence.
 //   - The only date/time in the report is the header's host-local
-//     "02.01.2006 15:04:05" (DD.MM.YYYY, no UTC offset; user-confirmed display
-//     decision); check lines carry only the age. Each check line starts with a
-//     status emoticon (✅/❌/❓) and carries ⌛ when STALE.
+//     "02.01.2006 15:04" (DD.MM.YYYY HH:MM, no seconds, no UTC offset;
+//     user-confirmed display decision); the hostname is wrapped in "**"
+//     plain-text bold markers. Each check line starts with a status emoticon
+//     (✅/❌/❓) and carries ⌛ when STALE.
 //   - At startup only the next future report is scheduled; reports missed
 //     during downtime are never caught up.
 package reports
@@ -33,7 +34,7 @@ import (
 const dateKeyLayout = "2006-01-02"
 
 // displayLayout is the host-local timestamp format used in rendered reports.
-const displayLayout = "02.01.2006 15:04:05"
+const displayLayout = "02.01.2006 15:04"
 
 // Status emoticons at the start of each check line; stale adds ⌛.
 const (
@@ -164,11 +165,11 @@ func sameWall(a, b time.Time) bool {
 }
 
 // FormatCheckLine renders one check line in the shared report/CLI format:
-// leading status emoticon (✅/❌, plus ⌛ when stale), then age, reason_code and
-// optional sanitized reason. No timestamp — the report header carries the only
-// date/time. Used by both Render and the `vshm once` observer so the two outputs
-// cannot drift apart.
-func FormatCheckLine(checkID, checkType string, success, stale bool, age time.Duration, reasonCode, reason string) string {
+// leading status emoticon (✅/❌, plus ⌛ when stale), the check ID exactly as
+// configured, and the sanitized reason when present. No timestamp and no age —
+// the report header carries the only date/time. Used by both Render and the
+// `vshm once`/`vshm check` CLI output so the two cannot drift apart.
+func FormatCheckLine(checkID, checkType string, success, stale bool, reason string) string {
 	icon := iconSuccess
 	if !success {
 		icon = iconFailure
@@ -176,9 +177,9 @@ func FormatCheckLine(checkID, checkType string, success, stale bool, age time.Du
 	if stale {
 		icon += iconStale
 	}
-	line := fmt.Sprintf("%s check %s (%s): age=%s reason_code=%s", icon, checkID, checkType, age.Round(time.Second), reasonCode)
+	line := fmt.Sprintf("%s check %s (%s)", icon, checkID, checkType)
 	if reason != "" {
-		line += " reason=" + reason
+		line += ": reason: " + reason
 	}
 	return line
 }
@@ -192,7 +193,7 @@ func (s *Service) Render(ctx context.Context, snap model.Snapshot, now time.Time
 	local := func(t time.Time) string { return t.In(time.Local).Format(displayLayout) }
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "daily report host=%s at=%s\n", s.host, local(now))
+	fmt.Fprintf(&sb, "daily report **%s**, %s\n", s.host, local(now))
 	sb.WriteString(metrics.Render(ms))
 
 	byID := make(map[string]model.CheckStatus, len(snap.Checks))
@@ -207,7 +208,7 @@ func (s *Service) Render(ctx context.Context, snap model.Snapshot, now time.Time
 		}
 		age := now.Sub(c.LastCompleted)
 		stale := age > cl.Interval+cl.Timeout
-		sb.WriteString(FormatCheckLine(cl.CheckID, cl.CheckType, c.LastStatus == "success", stale, age, c.ReasonCode, c.Reason) + "\n")
+		sb.WriteString(FormatCheckLine(cl.CheckID, cl.CheckType, c.LastStatus == "success", stale, c.Reason) + "\n")
 	}
 
 	return model.OutboxEvent{

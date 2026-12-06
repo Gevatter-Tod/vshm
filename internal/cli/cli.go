@@ -187,8 +187,8 @@ func (p *printingObserver) Observe(ctx context.Context, r model.CheckResult) err
 	}
 	p.mu.Unlock()
 	// Same line format as the daily report (shared formatter): leading status
-	// emoticon, age, reason_code, optional sanitized reason; no duration field.
-	fmt.Println(reports.FormatCheckLine(r.CheckID, r.CheckType, r.Success, false, time.Since(r.CompletedAt), r.ReasonCode, r.Reason))
+	// emoticon, check ID, optional sanitized reason; no timestamp or age.
+	fmt.Println(reports.FormatCheckLine(r.CheckID, r.CheckType, r.Success, false, r.Reason))
 	return p.inner.Observe(ctx, r)
 }
 
@@ -239,7 +239,7 @@ func RunCheck(ctx context.Context, checkID, configPath string) error {
 		cctx, cancel := context.WithTimeout(ctx, e.Timeout)
 		res := e.Check.Run(cctx, e.Config)
 		cancel()
-		fmt.Println(reports.FormatCheckLine(res.CheckID, res.CheckType, res.Success, false, time.Since(res.CompletedAt), res.ReasonCode, res.Reason))
+		fmt.Println(reports.FormatCheckLine(res.CheckID, res.CheckType, res.Success, false, res.Reason))
 		if !res.Success {
 			failed++
 		}

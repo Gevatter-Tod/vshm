@@ -420,14 +420,34 @@ func (RealStatvfs) Statvfs(path string) (StatfsSample, error) {
 // FormatLoad formats a load average with two decimals.
 func FormatLoad(f float64) string { return strconv.FormatFloat(f, 'f', 2, 64) }
 
-// FormatMiB formats a byte count with an explicit MiB unit.
-func FormatMiB(b uint64) string {
+// gbThreshold is the byte count above which values render in GB instead of MiB
+// (user-confirmed display decision: strictly above 1000 MiB).
+const gbThreshold = 1000 * mib
+
+// FormatBytes formats a byte count with an explicit unit: above 1000 MiB as
+// decimal "GB" (MiB value divided by 1000, one decimal), otherwise as MiB.
+func FormatBytes(b uint64) string {
+	if b > gbThreshold {
+		return fmt.Sprintf("%.1fGB", float64(b)/(1000.0*float64(mib)))
+	}
 	return fmt.Sprintf("%.1f MiB", float64(b)/float64(mib))
 }
 
-// FormatUptime formats an uptime with an explicit seconds unit.
+// FormatUptime formats an uptime in the largest applicable unit with one
+// decimal: seconds below a minute, minutes below an hour, hours below a day,
+// days otherwise (e.g. "45s", "17.3m", "5.2h", "37.9d").
 func FormatUptime(d time.Duration) string {
-	return fmt.Sprintf("%ds", int64(d.Seconds()))
+	s := d.Seconds()
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", int64(s))
+	case s < 3600:
+		return fmt.Sprintf("%.1fm", s/60)
+	case s < 86400:
+		return fmt.Sprintf("%.1fh", s/3600)
+	default:
+		return fmt.Sprintf("%.1fd", s/86400)
+	}
 }
 
 // Render renders the snapshot as a plain-text metrics block with explicit
@@ -439,32 +459,32 @@ func Render(s Snapshot) string {
 	sb.WriteString("metrics:\n")
 
 	if s.Load.Available {
-		sb.WriteString(fmt.Sprintf("  load1=%s load5=%s load15=%s\n",
+		sb.WriteString(fmt.Sprintf("  load1: %s load5: %s load15: %s\n",
 			FormatLoad(s.Load.Load1), FormatLoad(s.Load.Load5), FormatLoad(s.Load.Load15)))
 	} else {
-		sb.WriteString(fmt.Sprintf("  load=UNAVAILABLE(%s)\n", s.Load.Reason))
+		sb.WriteString(fmt.Sprintf("  load: UNAVAILABLE(%s)\n", s.Load.Reason))
 	}
 
 	if s.Memory.Available {
-		sb.WriteString(fmt.Sprintf("  mem_total=%s mem_available=%s mem_used=%s\n",
-			FormatMiB(s.Memory.TotalBytes), FormatMiB(s.Memory.AvailableBytes), FormatMiB(s.Memory.UsedBytes)))
+		sb.WriteString(fmt.Sprintf("  mem_total: %s mem_available: %s mem_used: %s\n",
+			FormatBytes(s.Memory.TotalBytes), FormatBytes(s.Memory.AvailableBytes), FormatBytes(s.Memory.UsedBytes)))
 	} else {
-		sb.WriteString(fmt.Sprintf("  mem=UNAVAILABLE(%s)\n", s.Memory.Reason))
+		sb.WriteString(fmt.Sprintf("  mem: UNAVAILABLE(%s)\n", s.Memory.Reason))
 	}
 
 	for _, m := range s.Mounts {
 		if m.Available {
-			sb.WriteString(fmt.Sprintf("  mount %s: total=%s available=%s used=%s\n",
-				m.Mount, FormatMiB(m.TotalBytes), FormatMiB(m.AvailableBytes), FormatMiB(m.UsedBytes)))
+			sb.WriteString(fmt.Sprintf("  mount %s: total: %s available: %s used: %s\n",
+				m.Mount, FormatBytes(m.TotalBytes), FormatBytes(m.AvailableBytes), FormatBytes(m.UsedBytes)))
 		} else {
 			sb.WriteString(fmt.Sprintf("  mount %s: UNAVAILABLE(%s)\n", m.Mount, m.Reason))
 		}
 	}
 
 	if s.Uptime.Available {
-		sb.WriteString(fmt.Sprintf("  uptime=%s\n", FormatUptime(s.Uptime.Uptime)))
+		sb.WriteString(fmt.Sprintf("  uptime: %s\n", FormatUptime(s.Uptime.Uptime)))
 	} else {
-		sb.WriteString(fmt.Sprintf("  uptime=UNAVAILABLE(%s)\n", s.Uptime.Reason))
+		sb.WriteString(fmt.Sprintf("  uptime: UNAVAILABLE(%s)\n", s.Uptime.Reason))
 	}
 
 	return sb.String()

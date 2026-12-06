@@ -38,17 +38,17 @@ This package consumes WP-00 `CheckResult`, `Clock`, `Store`, `Transport`, `Notif
 `internal/reports/`; `internal/metrics/`; WP-00 store/model signatures; tests/fixtures.
 
 ## 5 Requirements (self-contained, from spec)
-Fixed configurable local HH:MM default 09:00; no timezone config. At most one report per local calendar date. At scheduled instant insert unique local-date key and its report outbox event in one transaction, key before event, commit both/neither. At startup schedule only next future report; omit downtime-missed report/no catchup. DST gap => first valid local instant after gap; fold => first occurrence. Key prevents duplicates on restart, clock adjustment, DST transition. Report is a separate daily plain-text message; snapshot resource metrics at render time. Include every configured check’s latest status (emoticon), age since the last observation, short sanitized outcome/reason, and resource metrics; `NO RESULT` before any run. Mark `STALE` (⌛) when age > that check’s interval + timeout. The report header is the only line with a date/time (host-local `DD.MM.YYYY HH:MM:SS`, no offset); no other line carries a timestamp. Missing metric UNAVAILABLE, not zero. Report-date key remains even if event later evicted; no regeneration.
+Fixed configurable local HH:MM default 09:00; no timezone config. At most one report per local calendar date. At scheduled instant insert unique local-date key and its report outbox event in one transaction, key before event, commit both/neither. At startup schedule only next future report; omit downtime-missed report/no catchup. DST gap => first valid local instant after gap; fold => first occurrence. Key prevents duplicates on restart, clock adjustment, DST transition. Report is a separate daily plain-text message; snapshot resource metrics at render time. Include every configured check’s latest status (emoticon), short sanitized reason, and resource metrics; `NO RESULT` before any run. Mark `STALE` (⌛) when age > that check’s interval + timeout. The report header is the only line with a date/time (host-local `DD.MM.YYYY HH:MM`, no seconds, no offset); no other line carries a timestamp. Missing metric UNAVAILABLE, not zero. Report-date key remains even if event later evicted; no regeneration.
 
-Report text format (user-confirmed, supersedes the numeric-offset wording above): plain text, metrics block first, then one line per configured check. The header line is the only line carrying a date/time: host-local `DD.MM.YYYY HH:MM:SS` with no UTC offset; check lines and the metrics block carry no timestamps (checks show only `age`). Each check line starts with a status emoticon — ✅ success, ❌ failure, ❓ with `NO RESULT` before any run — and carries ⌛ when STALE (age > that check's interval + timeout). Example:
+Report text format (user-confirmed, supersedes the numeric-offset wording above): plain text, metrics block first, then one line per configured check. The header line is the only line carrying a date/time: host-local `DD.MM.YYYY HH:MM` with no UTC offset, hostname wrapped in `**` plain-text bold markers; check lines and the metrics block carry no timestamps and no age. Metrics use `": "` separators, byte values above 1000 MiB render as decimal GB (`3.4GB`), smaller values as MiB, and uptime renders in the largest applicable unit (`45s`, `17.3m`, `5.2h`, `37.9d`). Each check line starts with a status emoticon — ✅ success, ❌ failure, ❓ with `NO RESULT` before any run — carries ⌛ when STALE (age > that check's interval + timeout), and shows the check ID exactly as configured plus `: reason: <reason>` when a reason is present. Example:
 
 ```
-daily report host=my-server at=20.11.2026 22:46:31
+daily report **my-server**, 20.11.2026 22:46
 metrics:
-  load1=0.10 load5=0.11 load15=0.09
+  load1: 0.10 load5: 0.11 load15: 0.09
   ...
-✅ check systemd-check (systemd): age=1s reason_code=success reason=...
-❌⌛ check http-check (http): age=1d0h0m0s reason_code=http_status reason=HTTP 503
+✅ check systemd-check (systemd): reason: unit "systemd-check.service" is active
+❌⌛ check http-check (http): reason: HTTP 503
 ❓ check ping-check (ping): NO RESULT
 ```
 
@@ -56,7 +56,7 @@ metrics:
 Use local calendar and explicit DST gap/fold resolution; storage snapshot is short-lived consistent snapshot, close promptly; enqueue within same transaction with report key.
 
 ## 7 Open questions — asked and answered by the user
-- **Report text/order/format**: decided — metrics block before check lines; host-local `DD.MM.YYYY HH:MM:SS` timestamps without UTC offset (overrides the "numeric UTC offset" wording in §5/§8); status as leading emoticon (✅/❌/❓ NO RESULT), ⌛ appended when STALE. See §5 for the full example.
+- **Report text/order/format**: decided — metrics block before check lines; host-local `DD.MM.YYYY HH:MM` timestamps without UTC offset or seconds (overrides the "numeric UTC offset" wording in §5/§8); hostname in `**bold**` plain-text markers; status as leading emoticon (✅/❌/❓ NO RESULT), ⌛ appended when STALE; metrics with `": "` separators, GB above 1000 MiB, humanized uptime; check lines carry only the reason, no age/reason_code. See §5 for the full example.
 - **Local-date key representation**: confirmed — local calendar date in `2006-01-02` form as the outbox dedupe key.
 - **Timezone database**: schedules and rendered timestamps rely on the host's local timezone data (`time.Local`); no timezone config exists.
 
