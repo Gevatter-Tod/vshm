@@ -416,10 +416,14 @@ func (t *Transport) checkAccountRoom(ctx context.Context) error {
 // sendArgs builds the matrix-commander-rs argument vector for sending one message.
 // "--sync off" skips the CLI's default full initial sync before the send; vshm only
 // sends and never needs fresh server state, and the sync is slow enough to cause
-// TLS timeouts against the homeserver.
+// TLS timeouts against the homeserver. "--markdown" sends the message as Markdown
+// so the "**<host_name>**" markers in status reports render bold in Matrix clients
+// (matrix-commander-rs 0.13.0 has no "--markup" flag; "--markdown" is the supported
+// send-format flag, see docs/matrix-cli-validation.md).
 func sendArgs(message, roomID string) []string {
 	return []string{
 		"--sync", "off",
+		"--markdown",
 		"--message", message,
 		"--room", roomID,
 	}
@@ -447,7 +451,7 @@ func (t *Transport) Send(ctx context.Context, event model.OutboxEvent) (model.De
 	message := t.formatMessage(event)
 
 	// Send via matrix-commander-rs
-	// Command: matrix-commander-rs --sync off --message "<message>" --room <room_id>
+	// Command: matrix-commander-rs --sync off --markdown --message "<message>" --room <room_id>
 	// Encryption is enabled by default for private rooms
 	// Note: We don't use CommandContext to avoid timeout issues with slow Matrix servers
 	args := sendArgs(message, t.roomID)

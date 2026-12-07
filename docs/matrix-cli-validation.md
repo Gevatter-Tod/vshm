@@ -151,6 +151,7 @@ Key findings:
 - `--room-enable-encryption` enables encryption for rooms
 - `--rooms` lists all rooms
 - `--message` sends messages
+- `--markdown` sends the message as Markdown (so `**host**` renders bold); there is no `--markup` flag
 - `--room` specifies target room
 - Store directory (`-s`) is required for encryption
 ```
@@ -606,17 +607,29 @@ matrix-commander-rs --help | grep -i encryption
 matrix-commander-rs --rooms
 
 # Send message (encryption enabled by default; --sync off skips the slow
-# initial full sync before sending to avoid TLS timeouts)
-matrix-commander-rs --sync off --message "Hello" --room !roomid:matrix.org
+# initial full sync before sending to avoid TLS timeouts; --markdown renders
+# Markdown markers such as **host** as bold in Matrix clients)
+matrix-commander-rs --sync off --markdown --message "Hello" --room !roomid:matrix.org
 
 # Specify custom store directory
-matrix-commander-rs --sync off --message "Hello" --room !roomid:matrix.org -s /var/lib/vshm/matrix-crypto
+matrix-commander-rs --sync off --markdown --message "Hello" --room !roomid:matrix.org -s /var/lib/vshm/matrix-crypto
 ```
 
 ## 12. Notes and Observations
 
 TBD: Any additional notes about the installation, configuration, or verification
 process.
+
+### Message format flag verification (issue #29)
+
+Verified against matrix-commander-rs 0.13.0 (installed version per section 1.2;
+checked against the `v0.13.0` tag source and `--manual` output): the send format
+flags are `--markdown`, `--code` and `--html`. There is **no `--markup` flag**, and
+the clap parser is not configured with `infer_long_args`, so passing `--markup`
+would be rejected as an unknown argument and fail every send. vshm therefore
+passes `--markdown` on all send paths (incident failure/recovery events, daily
+report, `vshm test-matrix`), which makes the `**<host_name>**` Markdown bold
+markers in status reports render as bold text in Matrix clients.
 
 ## 13. Sign-off
 

@@ -455,6 +455,19 @@ func TestSendArgs(t *testing.T) {
 		t.Errorf("sendArgs() = %v, want it to contain \"--sync off\"", args)
 	}
 
+	// "--markdown" must be present so "**<host_name>**" in report payloads is
+	// sent as Markdown and renders bold instead of showing literal asterisks
+	// (issue #29; matrix-commander-rs 0.13.0 has no "--markup" flag)
+	hasMarkdown := false
+	for _, a := range args {
+		if a == "--markdown" {
+			hasMarkdown = true
+		}
+	}
+	if !hasMarkdown {
+		t.Errorf("sendArgs() = %v, want it to contain \"--markdown\"", args)
+	}
+
 	// Message and room must be passed as an argument vector (no shell interpolation)
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, "--message hello") {
